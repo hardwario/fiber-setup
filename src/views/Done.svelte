@@ -76,6 +76,7 @@
               <span class="mono">{l.href}</span>
             {/if}
             {#if l.user === "admin"}<span class="muted small">{t().done.admin}</span>{/if}
+            {#if l.label === "gateways"}<span class="muted small under">{t().done.gateways}</span>{/if}
           </li>
         {/each}
       </ul>
@@ -180,7 +181,8 @@
     gap: 10px;
     flex-wrap: wrap;
   }
-  /* A component's page: its name, its address, and ChirpStack's own user name. */
+  /* A component's page: its name, its address, and ChirpStack's own user name or what a gateway
+     needs. */
   .links {
     display: flex;
     flex-direction: column;
@@ -199,6 +201,11 @@
   .links .k {
     flex: 0 0 110px;
     color: var(--text-muted);
+  }
+  /* A note too long to sit beside the address: on its own line, under the address. */
+  .under {
+    flex-basis: 100%;
+    padding-left: 120px;
   }
   .fiber {
     font-weight: 500;

@@ -111,7 +111,7 @@ async function tauriApi(): Promise<Api> {
 /** The release and the components the simulated FIBER offers: those of `image/components.yaml`
  * (a test keeps the two alike), without their sizes, which are not measured yet. */
 export const SIMULATED_OFFER: Offer = {
-  release: { version: "1.0.2", installer_sha256: "a2a7fc80526fb2e909688832d4438c6719b331258b1d0bb05a23be2df1e25631" },
+  release: { version: "1.1.0", installer_sha256: "8640d1296475e72113f41fcbaf197f291ed51bdf9aca9a6fefac57d0bf93c5f8" },
   components: [
     { id: "base", title: "Basic system configuration", about: "", requires: [], suggests: [], ports: [], size: null },
     {
@@ -121,8 +121,8 @@ export const SIMULATED_OFFER: Offer = {
       requires: [],
       suggests: [],
       ports: [
-        { port: 1883, listen: "loopback", when: null },
-        { port: 1884, listen: "network", when: "mqtt.lan" },
+        { port: 1883, listen: "loopback", protocol: "tcp", when: null },
+        { port: 1884, listen: "network", protocol: "tcp", when: "mqtt.lan" },
       ],
       size: null,
     },
@@ -133,7 +133,7 @@ export const SIMULATED_OFFER: Offer = {
       about: "",
       requires: ["mosquitto"],
       suggests: ["agent"],
-      ports: [{ port: 1880, listen: "network", when: null }],
+      ports: [{ port: 1880, listen: "network", protocol: "tcp", when: null }],
       size: null,
     },
     {
@@ -142,7 +142,10 @@ export const SIMULATED_OFFER: Offer = {
       about: "",
       requires: ["mosquitto"],
       suggests: [],
-      ports: [{ port: 8080, listen: "network", when: null }],
+      ports: [
+        { port: 8080, listen: "network", protocol: "tcp", when: null },
+        { port: 1700, listen: "network", protocol: "udp", when: null },
+      ],
       size: null,
     },
   ],
@@ -183,17 +186,17 @@ function simulatedProgress(look: number, components: string[]): Pick<Found, "set
  * of FIBER Setup. */
 function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (text: string) => Promise<void>): Api {
   const image = {
-    id: "fiber-platform-1.0.2-image-arm64",
-    name: "FIBER platform 1.0.2",
+    id: "fiber-platform-1.1.0-image-arm64",
+    name: "FIBER platform 1.1.0",
     version: "on Raspberry Pi OS Lite of 2026-10-06",
     url: "https://github.com/hardwario/fiber-platform/releases/",
-    sha256: "2e058278b02f43591944621ad0298451d33dd8a361dd7a14dfc2620e8c44bc57",
-    size: 653_437_136,
-    file_name: "fiber-platform-1.0.2-image-arm64.img.xz",
+    sha256: "e33dca91fbb5bbd9008c2c1de0bd9a16408625e79b2d4060f7e723f4438c70a1",
+    size: 656_029_388,
+    file_name: "fiber-platform-1.1.0-image-arm64.img.xz",
   };
   const prepared: Prepared = {
-    raw: "~/.cache/fiber-setup/2e058278b02f4359.img",
-    size: 3_686_793_216,
+    raw: "~/.cache/fiber-setup/e33dca91fbb5bbd9.img",
+    size: 3_699_376_128,
     source_sha256: image.sha256,
     official: true,
     name: `${image.name} (${image.version})`,

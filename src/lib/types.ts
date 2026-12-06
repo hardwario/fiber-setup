@@ -22,6 +22,7 @@ export interface PlatformRelease {
 export interface Port {
   port: number;
   listen: "loopback" | "network";
+  protocol: "tcp" | "udp";
   /** The setting that opens it, as in `mqtt.lan`. */
   when: string | null;
 }

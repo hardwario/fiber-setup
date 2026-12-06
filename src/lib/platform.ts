@@ -34,13 +34,14 @@ export function toggle(id: string, on: boolean, ticked: string[], all: Component
 }
 
 /** What a page of a component is: its name on the Done step, and whether it asks for the
- * login's user name or ChirpStack's own (`admin`, the platform's T9). */
+ * login's user name, ChirpStack's own (`admin`, the platform's T9), or none (the gateways'
+ * Semtech UDP packet forwarder has no login). */
 export interface Link {
-  label: "nodeRed" | "dashboard" | "chirpstack" | "mqtt";
+  label: "nodeRed" | "dashboard" | "chirpstack" | "gateways" | "mqtt";
   url: (host: string) => string;
   /** The setting it needs, as the port in `components.yaml` names it. */
   when?: "mqtt.lan";
-  user: "login" | "admin";
+  user: "login" | "admin" | "none";
 }
 
 /** Where each component that listens on the network is reached. A test checks that every port
@@ -55,7 +56,11 @@ export const LINKS: Record<string, { port: number; links: Link[] }[]> = {
       ],
     },
   ],
-  chirpstack: [{ port: 8080, links: [{ label: "chirpstack", url: (h) => `http://${h}:8080/`, user: "admin" }] }],
+  chirpstack: [
+    { port: 8080, links: [{ label: "chirpstack", url: (h) => `http://${h}:8080/`, user: "admin" }] },
+    // The Gateway Bridge: a gateway's packet forwarder sends to it, up and down on 1700.
+    { port: 1700, links: [{ label: "gateways", url: (h) => `udp://${h}:1700`, user: "none" }] },
+  ],
   mosquitto: [{ port: 1884, links: [{ label: "mqtt", url: (h) => `mqtt://${h}:1884`, when: "mqtt.lan", user: "login" }] }],
 };
 

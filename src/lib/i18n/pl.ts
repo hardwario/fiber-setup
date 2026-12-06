@@ -184,7 +184,7 @@ export const pl: Messages = {
     },
     chirpstack: {
       title: "ChirpStack",
-      about: "Serwer sieci LoRaWAN; z kartą RAK5146 w gnieździe mini-PCIe także bramka.",
+      about: "Serwer sieci LoRaWAN dla bramek w Twojej sieci; z kartą RAK5146 w gnieździe mini-PCIe także bramka.",
     },
   },
   jumper: {
@@ -338,10 +338,12 @@ export const pl: Messages = {
     servicesTitle: "W Twojej sieci",
     servicesHint: "Są dostępne z Twojej sieci. Pytają o nazwę użytkownika i hasło z ustawień, te same co przy SSH.",
     admin: "nazwa użytkownika admin",
+    gateways: "Semtech UDP packet forwarder, bez logowania: dodaj bramkę w ChirpStack",
     links: {
       nodeRed: "Node-RED",
       dashboard: "Dashboard",
       chirpstack: "ChirpStack",
+      gateways: "Bramki",
       mqtt: "MQTT",
     },
     another: "Skonfiguruj kolejny FIBER",

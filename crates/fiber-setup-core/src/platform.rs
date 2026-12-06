@@ -44,9 +44,20 @@ pub struct Component {
 pub struct Port {
     pub port: u16,
     pub listen: Listen,
+    #[serde(default)]
+    pub protocol: Protocol,
     /// The setting that opens it, as in `mqtt.lan`.
     #[serde(default)]
     pub when: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Tcp,
+    /// ChirpStack's Gateway Bridge, for gateways with the Semtech UDP packet forwarder.
+    Udp,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -263,7 +274,15 @@ mod tests {
         assert_eq!(red.title, "Node-RED");
         assert_eq!(red.requires, ["mosquitto"]);
         assert_eq!(red.suggests, ["agent"]);
-        assert_eq!(red.ports, [Port { port: 1880, listen: Listen::Network, when: None }]);
+        assert_eq!(red.ports, [Port { port: 1880, listen: Listen::Network, protocol: Protocol::Tcp, when: None }]);
+        let chirpstack = &all[4];
+        assert_eq!(
+            chirpstack.ports,
+            [
+                Port { port: 8080, listen: Listen::Network, protocol: Protocol::Tcp, when: None },
+                Port { port: 1700, listen: Listen::Network, protocol: Protocol::Udp, when: None },
+            ]
+        );
     }
 
     #[test]

@@ -168,7 +168,9 @@ Nine steps in three parts. The step list on the left shows where you are, and *B
   With nothing ticked, nothing of it is turned on: every component stays on the FIBER, off, for later.
 - **One password.** The user name and password from the settings also open what can be reached from the
   network: Node-RED, MQTT on port 1884 when you open it, and ChirpStack (whose user name is `admin`). They
-  travel once, in a file on the boot partition that the installer deletes after reading it.
+  travel once, in a file on the boot partition that the installer deletes after reading it. LoRaWAN
+  gateways reach ChirpStack on UDP port 1700, which has no login: ChirpStack takes a gateway once it is
+  added there.
 - **The name.** With the FIBER platform the FIBER is `fiber-<last 8 characters of its serial number>`, on
   your network `fiber-….local`. The app reads the serial number over USB before it writes, so it can show
   the name. With nothing ticked the FIBER keeps the name from the settings.

@@ -184,7 +184,7 @@ export const sk: Messages = {
     },
     chirpstack: {
       title: "ChirpStack",
-      about: "Sieťový server LoRaWAN; s kartou RAK5146 v slote mini-PCIe aj brána.",
+      about: "Sieťový server LoRaWAN pre brány vo vašej sieti; s kartou RAK5146 v slote mini-PCIe aj brána.",
     },
   },
   jumper: {
@@ -338,10 +338,12 @@ export const sk: Messages = {
     servicesTitle: "Vo vašej sieti",
     servicesHint: "Tieto časti sú dostupné z vašej siete. Pýtajú sa na používateľské meno a heslo z nastavení, tie isté ako pre SSH.",
     admin: "používateľské meno admin",
+    gateways: "Semtech UDP packet forwarder, bez prihlásenia: bránu pridajte v ChirpStack",
     links: {
       nodeRed: "Node-RED",
       dashboard: "Dashboard",
       chirpstack: "ChirpStack",
+      gateways: "Brány",
       mqtt: "MQTT",
     },
     another: "Nastaviť ďalší FIBER",

@@ -184,7 +184,7 @@ export const en = {
     },
     chirpstack: {
       title: "ChirpStack",
-      about: "A LoRaWAN network server; with a RAK5146 card in the mini-PCIe slot, also the gateway.",
+      about: "A LoRaWAN network server for gateways on your network; with a RAK5146 card in the mini-PCIe slot, also the gateway.",
     },
   },
   jumper: {
@@ -338,10 +338,12 @@ export const en = {
     servicesTitle: "On your network",
     servicesHint: "These can be reached from your network. They ask for the user name and password from the settings, the same as SSH.",
     admin: "user name admin",
+    gateways: "Semtech UDP packet forwarder, no login: add the gateway in ChirpStack",
     links: {
       nodeRed: "Node-RED",
       dashboard: "Dashboard",
       chirpstack: "ChirpStack",
+      gateways: "Gateways",
       mqtt: "MQTT",
     },
     another: "Set up another FIBER",

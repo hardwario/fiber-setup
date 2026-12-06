@@ -71,6 +71,7 @@ describe("the components", () => {
       ["nodeRed", "http://fiber-a1b2c3d4.local:1880/", "login"],
       ["dashboard", "http://fiber-a1b2c3d4.local:1880/dashboard", "login"],
       ["chirpstack", "http://fiber-a1b2c3d4.local:8080/", "admin"],
+      ["gateways", "udp://fiber-a1b2c3d4.local:1700", "none"],
     ]);
   });
 });
