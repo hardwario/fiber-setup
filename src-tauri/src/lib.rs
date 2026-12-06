@@ -367,14 +367,28 @@ fn open_in_browser(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens a web page in the browser; only https links, only ours.
+/// Opens a web page in the browser: one of ours over https, or a FIBER's own page.
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     let allowed = ["https://docs.hardwario.com/", "https://www.hardwario.store/", "https://www.hardwario.com/"];
-    if !allowed.iter().any(|p| url.starts_with(p)) {
+    if !allowed.iter().any(|p| url.starts_with(p)) && !fiber_page(&url) {
         return Err("link not allowed".into());
     }
     open_in_browser(&url)
+}
+
+/// A page of a FIBER's component as the last step lists it, `http://<device name>.local:<port>/`
+/// with a plain path: Node-RED, its dashboard, ChirpStack.
+fn fiber_page(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let Some((host, port)) = authority.split_once(':') else { return false };
+    let Some(name) = host.strip_suffix(".local") else { return false };
+    fiber_setup_core::firstboot::valid_hostname(name)
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'-' || b == b'_')
 }
 
 /// The newer version of FIBER Setup, if a check found one (also sent as `update-available`).
@@ -470,5 +484,36 @@ mod tests {
         assert_eq!(apple_locale("sr_Latn_RS@calendar=gregorian;rg=atzzzz").as_deref(), Some("sr_AT"));
         assert_eq!(apple_locale("en").as_deref(), Some("en"));
         assert_eq!(apple_locale(""), None);
+    }
+
+    #[test]
+    fn a_fibers_own_pages_open_and_nothing_else() {
+        for url in [
+            "http://fiber-a1b2c3d4.local:1880/",
+            "http://fiber-a1b2c3d4.local:1880/dashboard",
+            "http://gateway-2.local:8080/",
+        ] {
+            assert!(fiber_page(url), "{url}");
+        }
+        for url in [
+            "https://fiber-a1b2c3d4.local:1880/",
+            "http://fiber-a1b2c3d4.local/",
+            "http://fiber-a1b2c3d4.local:/",
+            "http://fiber-a1b2c3d4.local:99999/",
+            "http://fiber-a1b2c3d4:1880/",
+            "http://192.168.1.57:1880/",
+            "http://example.com:1880/",
+            "http://Fiber.local:1880/",
+            "http://-fiber.local:1880/",
+            "http://user@fiber.local:1880/",
+            "http://fiber.local:1880/?q=1",
+            "http://fiber.local:1880/#x",
+            "http://fiber.local:1880/a%20b",
+            "http://fiber.local:1880/..\\x",
+            "mqtt://fiber-a1b2c3d4.local:1884",
+            "file:///etc/passwd",
+        ] {
+            assert!(!fiber_page(url), "{url}");
+        }
     }
 }

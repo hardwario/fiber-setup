@@ -87,6 +87,16 @@ pub struct Settings {
     pub minipcie: MiniPcie,
 }
 
+/// Whether `name` can be a FIBER's device name: a-z, 0-9 and '-' (not at the start or end), up
+/// to 63 characters.
+pub fn valid_hostname(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+}
+
 impl Settings {
     /// Whether the FIBER platform is installed on the first start.
     pub fn install_fiber(&self) -> bool {
@@ -94,13 +104,7 @@ impl Settings {
     }
 
     pub fn validate(&self) -> Result<()> {
-        let h = &self.hostname;
-        let host_ok = !h.is_empty()
-            && h.len() <= 63
-            && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !h.starts_with('-')
-            && !h.ends_with('-');
-        if !host_ok {
+        if !valid_hostname(&self.hostname) {
             bail!("the device name may use only a-z, 0-9 and '-' (not at the start or end), up to 63 characters");
         }
         let u = &self.username;
