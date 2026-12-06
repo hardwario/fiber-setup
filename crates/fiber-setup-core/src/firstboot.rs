@@ -273,11 +273,14 @@ pub fn install_script(release: &PlatformRelease) -> String {
 }
 
 /// `cmdline.txt` with our tokens at the end; an earlier `ds=` or regulatory domain is replaced,
-/// so personalising an already personalised image does not stack them.
-pub fn patch_cmdline(old: &str, tail: &str) -> String {
+/// so personalising an already personalised image does not stack them. With `root_grown` (the
+/// partition table fills the disk already, [`crate::mbr::grow_root`]) Raspberry Pi OS's `resize`
+/// goes too: the first start then neither grows the partition nor gives the disk a new ID.
+pub fn patch_cmdline(old: &str, tail: &str, root_grown: bool) -> String {
     let kept: Vec<&str> = old
         .split_whitespace()
         .filter(|t| !t.starts_with("ds=") && !t.starts_with("cfg80211.ieee80211_regdom="))
+        .filter(|t| !(root_grown && *t == "resize"))
         .collect();
     format!("{} {}\n", kept.join(" "), tail)
 }
@@ -291,7 +294,8 @@ fn write_file<T: fatfs::ReadWriteSeek>(root: &fatfs::Dir<'_, T>, name: &str, dat
 }
 
 /// Writes the settings into a copy of the boot partition and returns it with the instance id.
-pub fn personalise(boot: Vec<u8>, s: &Settings) -> Result<(Vec<u8>, String)> {
+/// `root_grown`: see [`patch_cmdline`].
+pub fn personalise(boot: Vec<u8>, s: &Settings, root_grown: bool) -> Result<(Vec<u8>, String)> {
     s.validate()?;
     let instance_id = new_instance_id();
     let files = render(s, &instance_id, &hash_password(&s.password)?);
@@ -305,7 +309,7 @@ pub fn personalise(boot: Vec<u8>, s: &Settings) -> Result<(Vec<u8>, String)> {
             root.open_file("cmdline.txt")
                 .and_then(|mut f| f.read_to_string(&mut old))
                 .context("reading cmdline.txt from the boot partition")?;
-            write_file(&root, "cmdline.txt", patch_cmdline(&old, &files.cmdline).as_bytes())?;
+            write_file(&root, "cmdline.txt", patch_cmdline(&old, &files.cmdline, root_grown).as_bytes())?;
             write_file(&root, "user-data", files.user_data.as_bytes())?;
             write_file(&root, "network-config", files.network_config.as_bytes())?;
             write_file(&root, "meta-data", files.meta_data.as_bytes())?;
@@ -452,8 +456,24 @@ pub(crate) mod tests {
     fn cmdline_replaces_old_tokens() {
         let old = "console=tty1 root=PARTUUID=abc rootwait ds=nocloud;i=old cfg80211.ieee80211_regdom=GB\n";
         assert_eq!(
-            patch_cmdline(old, "ds=nocloud;i=new cfg80211.ieee80211_regdom=CZ"),
+            patch_cmdline(old, "ds=nocloud;i=new cfg80211.ieee80211_regdom=CZ", false),
             "console=tty1 root=PARTUUID=abc rootwait ds=nocloud;i=new cfg80211.ieee80211_regdom=CZ\n"
+        );
+    }
+
+    /// `resize` goes only when the partition table fills the disk already; other words that
+    /// merely contain it stay.
+    #[test]
+    fn cmdline_drops_resize_once_the_root_is_grown() {
+        let old = "console=tty1 root=PARTUUID=abc rootwait resize nresize=1\n";
+        let tail = "ds=nocloud;i=new cfg80211.ieee80211_regdom=CZ";
+        assert_eq!(
+            patch_cmdline(old, tail, true),
+            "console=tty1 root=PARTUUID=abc rootwait nresize=1 ds=nocloud;i=new cfg80211.ieee80211_regdom=CZ\n"
+        );
+        assert_eq!(
+            patch_cmdline(old, tail, false),
+            "console=tty1 root=PARTUUID=abc rootwait resize nresize=1 ds=nocloud;i=new cfg80211.ieee80211_regdom=CZ\n"
         );
     }
 

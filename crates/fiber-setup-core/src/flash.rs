@@ -44,13 +44,23 @@ pub struct Report {
     pub seconds: u64,
 }
 
-/// What the settings change in the image: the parts of its boot partition that differ.
+/// What the settings change in the image: the parts of its boot partition that differ, and its
+/// partition table when the root partition is grown.
 pub struct Personalised {
     pub patches: Vec<Patch>,
     pub instance_id: String,
 }
 
-pub fn personalise(image: &Prepared, settings: &Settings, events: Sink<'_>) -> Result<Personalised> {
+/// `disk_size`: the FIBER's eMMC, when known. On the FIBER platform's ready-made image the root
+/// partition is then made to fill it as it is written ([`mbr::grow_root`]), and its first start
+/// changes no partition table: it only grows the file system, with the image's own
+/// `rpi-resize.service`. Another image keeps Raspberry Pi OS's way, as Raspberry Pi made it.
+pub fn personalise(
+    image: &Prepared,
+    settings: &Settings,
+    disk_size: Option<u64>,
+    events: Sink<'_>,
+) -> Result<Personalised> {
     events(Event::Phase { phase: Phase::Settings });
     // One at a time: the copy of the boot partition is hundreds of megabytes until only what the
     // settings changed is kept of it, and a batch would hold one for every FIBER at once.
@@ -60,16 +70,34 @@ pub fn personalise(image: &Prepared, settings: &Settings, events: Sink<'_>) -> R
     if part.start + part.size > image.size || part.size > 1 << 30 {
         bail!("the image's boot partition is not where expected");
     }
-    let mut bytes = vec![0u8; part.size as usize];
     let mut f = File::open(&image.raw)?;
+    let table = match disk_size.filter(|_| image.official) {
+        Some(size) => {
+            let mut sector = [0u8; 512];
+            f.read_exact(&mut sector).context("reading the image's partition table")?;
+            mbr::grow_root(&sector, size)?
+        }
+        None => None,
+    };
+    let mut bytes = vec![0u8; part.size as usize];
     f.seek(SeekFrom::Start(part.start))?;
     f.read_exact(&mut bytes).context("reading the image's boot partition")?;
-    let (bytes, instance_id) = firstboot::personalise(bytes, settings)?;
+    let (bytes, instance_id) = firstboot::personalise(bytes, settings, table.is_some())?;
     if bytes.len() as u64 != part.size {
         bail!("the boot partition changed size while writing the settings");
     }
-    let patches = changed(&mut f, part.start, &bytes)?;
+    let mut patches = changed(&mut f, part.start, &bytes)?;
     events(Event::Log { line: format!("Settings written for {} (instance {instance_id})", settings.hostname) });
+    if let Some(table) = table {
+        // Before the boot partition's parts, which come after it on the disk.
+        patches.insert(0, Patch { offset: 0, bytes: table.to_vec() });
+        events(Event::Log {
+            line: format!(
+                "The root partition fills the eMMC ({:.1} GB) as written: the first start changes no partition table",
+                disk_size.unwrap_or_default() as f64 / 1e9
+            ),
+        });
+    }
     Ok(Personalised { patches, instance_id })
 }
 
@@ -377,7 +405,7 @@ fn batch(
         let sink = |e: Event| events(&device.port, e);
         let written = || -> Result<Report> {
             cancel.check()?;
-            let p = personalise(image, &r.settings, &sink)?;
+            let p = personalise(image, &r.settings, Some(r.emmc.size), &sink)?;
             let src = Source { raw: &image.raw, size: image.size, patches: &p.patches };
             disk::write_and_verify_open(&src, &target, file, &sink, cancel)?;
             if let Some(line) = bench.release(&r.emmc) {
@@ -419,7 +447,8 @@ pub fn run_to_file(
     cancel: &Cancel,
 ) -> Result<Report> {
     let started = Instant::now();
-    let p = personalise(image, settings, events)?;
+    // A file has no eMMC to fill: the FIBER it goes onto grows its root on its first start.
+    let p = personalise(image, settings, None, events)?;
     let src = Source { raw: &image.raw, size: image.size, patches: &p.patches };
     let target = Target::File(out.to_path_buf());
     disk::write_and_verify(&src, &target, events, cancel)?;
@@ -798,7 +827,7 @@ mod tests {
         let raw = t.path().join("os.img");
         let original = testimg::disk();
         std::fs::write(&raw, &original).unwrap();
-        let p = personalise(&prepared(&raw), &settings(), &|_| {}).unwrap();
+        let p = personalise(&prepared(&raw), &settings(), Some(8 << 30), &|_| {}).unwrap();
         let (start, end) = (testimg::BOOT_START as u64, (testimg::BOOT_START + testimg::BOOT_SIZE) as u64);
         let kept: usize = p.patches.iter().map(|patch| patch.bytes.len()).sum();
         assert!(kept > 0 && kept < testimg::BOOT_SIZE / 8, "{kept} bytes kept in {} parts", p.patches.len());
@@ -823,6 +852,71 @@ mod tests {
         let mut image = File::open(&raw).unwrap();
         let same = &original[testimg::BOOT_START..testimg::BOOT_START + testimg::BOOT_SIZE];
         assert_eq!(changed(&mut image, start, same).unwrap(), []);
+    }
+
+    /// The FIBER platform's ready-made image: its root partition fills the FIBER's eMMC as
+    /// written, and `resize` leaves the kernel command line, so its first start changes no
+    /// partition table. Another image keeps both as Raspberry Pi made them.
+    #[test]
+    fn the_platforms_image_fills_the_emmc_as_written() {
+        let cmdline = "console=tty1 root=PARTUUID=1234abcd-02 rootfstype=ext4 rootwait resize\n";
+        let boot = testimg::fat(testimg::BOOT_SIZE, &[("cmdline.txt", cmdline), ("config.txt", "arm_64bit=1\n")]);
+        let original = testimg::disk_around(&boot);
+        let (start, end) = (testimg::BOOT_START, testimg::BOOT_START + testimg::BOOT_SIZE);
+        for official in [true, false] {
+            let t = tempfile::tempdir().unwrap();
+            let desk = Desk::new(t.path());
+            let raw = t.path().join("os.img");
+            std::fs::write(&raw, &original).unwrap();
+            let heard = Heard::default();
+            batch(
+                &desk,
+                &Prepared { official, ..prepared(&raw) },
+                &settings(),
+                &on(&["1-1"]),
+                Order::Together,
+                &|port, e| heard.events.lock().unwrap().push((port.to_string(), e)),
+                &|port, r| heard.ended.lock().unwrap().push((port.to_string(), r.map_err(|e| format!("{e:#}")))),
+                &Cancel::new(),
+            );
+            // Written and read back as it should be, partition table and all.
+            let id = heard.ended("1-1").unwrap().instance_id;
+            let written = std::fs::read(desk.disk("1-1")).unwrap();
+            assert_eq!(written.len(), testimg::SIZE);
+            assert!(written[512..start] == original[512..start] && written[end..] == original[end..]);
+            let root = mbr::parse(&written[..512]).unwrap()[1];
+            let line = testimg::boot_file(&written, "cmdline.txt").unwrap();
+            let said = heard
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, e)| matches!(e, Event::Log { line } if line.contains("fills the eMMC (8.6 GB)")));
+            if official {
+                assert_eq!(
+                    (root.start, root.start + root.size),
+                    (testimg::BOOT_START as u64 + testimg::BOOT_SIZE as u64, 8 << 30)
+                );
+                assert_eq!(written[..446], original[..446], "the disk ID and the boot code stay");
+                assert_eq!(written[446..462], original[446..462], "the boot partition stays");
+                assert_eq!(
+                    line,
+                    format!(
+                        "console=tty1 root=PARTUUID=1234abcd-02 rootfstype=ext4 rootwait ds=nocloud;i={id} cfg80211.ieee80211_regdom=CZ\n"
+                    )
+                );
+                assert!(said);
+            } else {
+                assert_eq!(written[..512], original[..512]);
+                assert_eq!(
+                    line,
+                    format!(
+                        "console=tty1 root=PARTUUID=1234abcd-02 rootfstype=ext4 rootwait resize ds=nocloud;i={id} cfg80211.ieee80211_regdom=CZ\n"
+                    )
+                );
+                assert!(!said);
+            }
+        }
     }
 
     #[test]

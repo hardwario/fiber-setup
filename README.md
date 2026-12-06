@@ -275,7 +275,10 @@ fetches to start a FIBER over USB: point `FIBER_SETUP_USBBOOT` at their folder (
    ([`rpiboot.rs`](crates/fiber-setup-core/src/rpiboot.rs): no separate program, no libusb), and the eMMC
    appears as a disk.
 4. **Write and check.** The image is written, its partition table last, then read back from the eMMC and
-   compared byte for byte.
+   compared byte for byte. On the FIBER platform's image the root partition already fills the eMMC in
+   that table ([`mbr.rs`](crates/fiber-setup-core/src/mbr.rs)), so the first start only grows the file
+   system. Left to Raspberry Pi OS, the first start grows the partition and gives the disk a new ID, and a
+   FIBER reset in those seconds looks for a disk that is not there and does not start again.
 5. **First start.** The FIBER joins the network and turns on the components (on another image it
    downloads and installs the FIBER platform first) and, when the board's settings changed, restarts once. The app looks up its name on the network (`<name>.local`), checks that it
    answers on SSH, and reads how far it is from two Avahi records on it: the script's (`_fiber-setup._tcp`)
