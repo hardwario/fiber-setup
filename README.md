@@ -136,6 +136,10 @@ Nine steps in three parts. The step list on the left shows where you are, and *B
 
 <img src="docs/images/settings.webp" alt="Step 3, Settings: device name, time zone, user name, password and SSH key">
 
+**Step 3: Choose the components**
+
+<img src="docs/images/components.webp" alt="Step 3, Settings: the components of the FIBER platform, each with a tick, and the card in the mini-PCIe slot">
+
 **Step 4: Activate boot mode**
 
 <img src="docs/images/boot-mode.webp" alt="Step 4, Put the FIBER into boot mode: four instructions and a drawing of the open FIBER with the jumper's pins circled">
@@ -146,7 +150,7 @@ Nine steps in three parts. The step list on the left shows where you are, and *B
 
 **Step 9: Log in to the system**
 
-<img src="docs/images/done.webp" alt="Step 9, Your FIBER is set up: the ssh command by name and by address, the user name and the hidden password">
+<img src="docs/images/done.webp" alt="Step 9, Your FIBER is set up: the ssh command by name and by address, the user name and the hidden password, and links to Node-RED and its dashboard">
 
 ### Good to know
 

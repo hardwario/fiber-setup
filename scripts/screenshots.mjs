@@ -19,9 +19,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(ROOT, "docs/images");
 const VIEWPORT = { width: 1200, height: 800 };
 
-/** The pictures: the step each is taken on, and with how many simulated FIBERs. */
+/**
+ * The pictures: the step each is taken on, and with how many simulated FIBERs. `show` scrolls the
+ * card around that element to the top first, for a part of a step below the fold.
+ */
 const SHOTS = [
   { name: "settings", boards: 1, at: "settings" },
+  { name: "components", boards: 1, at: "settings", show: ".components" },
   { name: "boot-mode", boards: 1, at: "jumper" },
   { name: "connect", boards: 1, at: "connect" },
   { name: "write", boards: 1, at: "write" },
@@ -71,6 +75,13 @@ const WALK = [
 
 async function capture(page, cdp, shot) {
   await page.mouse.move(0, VIEWPORT.height - 1);
+  if (shot.show) {
+    await page.evaluate((sel) => {
+      const card = document.querySelector(sel).closest("section");
+      card.style.scrollMarginTop = "24px";
+      card.scrollIntoView({ block: "start" });
+    }, shot.show);
+  }
   // The size is set here, straight in Chrome, and not only through the context's viewport:
   // headless Chrome's own window is lower than the viewport asked for, and a capture would stop
   // at its edge. Twice the pixels keep the pictures sharp on a dense display.
