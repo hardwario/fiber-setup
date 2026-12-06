@@ -1,7 +1,7 @@
 {
   "name": "fiber-setup",
   "private": true,
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "FIBER Setup: flash a HARDWARIO FIBER (CM4) over its USB-B port, step by step",
   "license": "MIT",
   "author": "HARDWARIO a.s.",
