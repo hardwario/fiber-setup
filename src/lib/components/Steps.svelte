@@ -1,20 +1,27 @@
 <script lang="ts">
   /** Numbered instructions for the hands-on steps, one under the other on a line; the picture
-   * that goes with a step sits right under its text. */
+   * that goes with a step sits right under its text. A step that is not needed now is greyed,
+   * with why under it instead of its picture. */
   import Picture from "./Picture.svelte";
   import Text from "./Text.svelte";
 
   type Shot = { src: string; dark?: string; alt: string };
-  let { items, pictures = {} }: { items: string[]; pictures?: Record<number, Shot> } = $props();
+  let {
+    items,
+    pictures = {},
+    skip = {},
+  }: { items: string[]; pictures?: Record<number, Shot>; skip?: Record<number, string> } = $props();
 </script>
 
 <ol class="steps">
   {#each items as item, i (i)}
-    <li>
+    <li class:skipped={skip[i] !== undefined}>
       <span class="n">{i + 1}</span>
       <div class="body">
         <p><Text value={item} /></p>
-        {#if pictures[i]}
+        {#if skip[i] !== undefined}
+          <p class="why">{skip[i]}</p>
+        {:else if pictures[i]}
           <Picture src={pictures[i].src} dark={pictures[i].dark} alt={pictures[i].alt} />
         {/if}
       </div>
@@ -76,6 +83,17 @@
   }
   p {
     margin: 0;
+  }
+  /* Not needed now: still there to read, but clearly not something to do. */
+  .skipped .n {
+    background: var(--surface-2);
+    color: var(--text-muted);
+  }
+  .skipped p {
+    color: var(--text-muted);
+  }
+  .why {
+    font-size: 12.5px;
   }
   .body :global(.picture) {
     max-width: 520px;

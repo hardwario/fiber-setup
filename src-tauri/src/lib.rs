@@ -63,12 +63,19 @@ struct Done<T: Serialize> {
     ok: bool,
     result: Option<T>,
     error: Option<String>,
+    /// Stopped with Cancel: the window says so as such, not as a failure.
+    cancelled: bool,
 }
 
 fn done<T: Serialize>(r: anyhow::Result<T>) -> Done<T> {
     match r {
-        Ok(v) => Done { ok: true, result: Some(v), error: None },
-        Err(e) => Done { ok: false, result: None, error: Some(format!("{e:#}")) },
+        Ok(v) => Done { ok: true, result: Some(v), error: None, cancelled: false },
+        Err(e) => Done {
+            ok: false,
+            result: None,
+            cancelled: fiber_setup_core::was_cancelled(&e),
+            error: Some(format!("{e:#}")),
+        },
     }
 }
 

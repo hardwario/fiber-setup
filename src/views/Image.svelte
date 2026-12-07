@@ -46,10 +46,14 @@
     {/if}
     {#if img.error}
       <div class="note critical"><Icon name="warning" size={16} /><span>{fill(t().image.failed, { error: img.error })}</span></div>
+    {:else if img.cancelled}
+      <div class="note"><Icon name="info" size={16} /><span>{t().image.stopped}</span></div>
     {/if}
     <div class="actions">
       {#if img.error && !img.busy}
         <button class="btn primary" onclick={() => wizard.prepareImage(null)}><Icon name="refresh" size={14} /> {t().common.retry}</button>
+      {:else if img.cancelled && !img.busy}
+        <button class="btn primary" onclick={() => wizard.prepareImage(null)}><Icon name="download" size={14} /> {t().image.get}</button>
       {/if}
       {#if img.busy}
         <button class="btn" onclick={() => wizard.cancel()}>{t().common.cancel}</button>

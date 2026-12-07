@@ -25,7 +25,7 @@
 //! `wValue` and `wIndex`. An outgoing one announces so many bytes, which follow on the bulk
 //! endpoint; an incoming one fetches what the board has to say.
 
-use crate::event::Cancel;
+use crate::event::{Cancel, Cancelled};
 use anyhow::{Context, Result, anyhow, bail};
 use nusb::MaybeFuture;
 use nusb::transfer::{Bulk, ControlIn, ControlOut, ControlType, Out, Recipient, TransferError};
@@ -527,7 +527,7 @@ fn run_on<B: Bus + Send + 'static>(
         }
         if cancel.is_cancelled() {
             stop.cancel();
-            bail!("cancelled");
+            return Err(Cancelled.into());
         }
         if Instant::now() > deadline {
             stop.cancel();
@@ -1361,7 +1361,8 @@ mod tests {
         });
         let started = Instant::now();
         let (result, _, _) = start(sim, dir.path(), Duration::from_secs(60), &cancel);
-        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        let error = result.unwrap_err();
+        assert!(crate::event::was_cancelled(&error), "{error:#}");
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     }
 

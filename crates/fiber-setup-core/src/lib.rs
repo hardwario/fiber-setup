@@ -28,7 +28,7 @@ pub mod usb;
 #[cfg(windows)]
 pub mod windows;
 
-pub use event::{Cancel, Event, Phase};
+pub use event::{Cancel, Cancelled, Event, Phase, was_cancelled};
 
 /// The version of FIBER Setup, written into the first-boot files so a unit tells what set it up.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

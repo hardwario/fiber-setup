@@ -647,7 +647,8 @@ mod tests {
         let patient = Patience { stall: Duration::from_secs(60), attempts: 3, pause: Duration::from_secs(60) };
         let started = Instant::now();
         let (result, _) = run(cache.path(), &image, &cancel, &patient);
-        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        let error = result.unwrap_err();
+        assert!(crate::event::was_cancelled(&error), "{error:#}");
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         assert!(files(cache.path()).is_empty());
     }
@@ -667,7 +668,8 @@ mod tests {
         let patient = Patience { stall: Duration::from_secs(60), attempts: 3, pause: Duration::from_secs(60) };
         let started = Instant::now();
         let (result, log) = run(cache.path(), &image, &cancel, &patient);
-        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        let error = result.unwrap_err();
+        assert!(crate::event::was_cancelled(&error), "{error:#}");
         assert_eq!(stops(&log), 1);
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }

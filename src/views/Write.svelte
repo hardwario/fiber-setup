@@ -15,7 +15,17 @@
   const mb = (n: number) => Math.round(n / 1048576).toLocaleString();
   const percent = (j: Job<FlashReport>) => (j.total > 0 ? Math.min(100, Math.round((j.done / j.total) * 100)) : 0);
 
-  const IDLE: Job<FlashReport> = { busy: false, phase: null, since: 0, done: 0, total: 0, result: null, error: null, log: [] };
+  const IDLE: Job<FlashReport> = {
+    busy: false,
+    phase: null,
+    since: 0,
+    done: 0,
+    total: 0,
+    result: null,
+    error: null,
+    cancelled: false,
+    log: [],
+  };
 
   // A board that is started over USB answers within seconds. One that does not is waiting in
   // the middle of an earlier start, and only RESET brings it back: say so, where the eye is.
@@ -35,6 +45,8 @@
   const fl = $derived(job(ports[0] ?? ""));
   const written = $derived(wizard.done.length);
   const failed = $derived(ports.filter((port) => !job(port).busy && job(port).error).length);
+  /** Stopped with Cancel: neither written nor failed. */
+  const stopped = $derived(ports.filter((port) => job(port).cancelled).length);
 
   // With the FIBER platform a name comes from the serial number, known once it is written;
   // without it the FIBERs are numbered on from the name in the settings.
@@ -78,11 +90,17 @@
   });
 </script>
 
-<!-- How the write ended, pinned to the top of the page. -->
-{#if many && !wizard.writing && written + failed > 0}
-  <Status tone={failed === 0 ? "good" : written === 0 ? "critical" : "warning"}>
-    {fill(t().write.doneMany, { done: written, total: written + failed })}
-    {#if failed > 0}<br /><span class="small"><Text value={fill(t().write.failedMany, { failed })} /></span>{/if}
+<!-- How the write ended, pinned to the top of the page. A write stopped with Cancel is no
+     failure: it says so, without what to check. -->
+{#if many && !wizard.writing && written + failed + stopped > 0}
+  <Status tone={failed > 0 ? (written === 0 ? "critical" : "warning") : stopped > 0 ? "info" : "good"}>
+    {#if written + failed > 0}
+      {fill(t().write.doneMany, { done: written, total: written + failed + stopped })}
+      {#if failed > 0}<br /><span class="small"><Text value={fill(t().write.failedMany, { failed })} /></span>{/if}
+      {#if stopped > 0}<br /><span class="small">{fill(t().write.stoppedMany, { stopped })}</span>{/if}
+    {:else}
+      {fill(t().write.stoppedMany, { stopped })}
+    {/if}
   </Status>
 {:else if !many && fl.result}
   <Status tone="good">
@@ -94,6 +112,8 @@
   <Status tone="critical">
     {fill(t().write.failed, { error: fl.error })}<br /><span class="small"><Text value={t().write.retryHint} /></span>
   </Status>
+{:else if !many && fl.cancelled}
+  <Status tone="info">{t().write.stopped}</Status>
 {/if}
 
 <section class="card pad summary">
@@ -157,6 +177,8 @@
               <span class="what">{fill(t().write.deviceDone, { time: time(j.result.seconds) })}</span>
             {:else if st === "failed"}
               <span class="what">{j.error}</span>
+            {:else if j.cancelled}
+              <span class="what">{t().write.deviceStopped}</span>
             {:else if st === "now"}
               <span class="what">{t().phase[j.phase ?? "boot"]}</span>
               {#if stuck(j)}<span class="what press"><Text value={t().write.resetHint} /></span>{/if}

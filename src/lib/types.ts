@@ -101,6 +101,8 @@ export interface Done<T> {
   ok: boolean;
   result: T | null;
   error: string | null;
+  /** Stopped with Cancel: the user's choice, not a failure. */
+  cancelled: boolean;
 }
 
 export interface UsbBoard {

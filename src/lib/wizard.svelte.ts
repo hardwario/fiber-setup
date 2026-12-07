@@ -59,11 +59,23 @@ export interface Job<T> {
   total: number;
   result: T | null;
   error: string | null;
+  /** Stopped with Cancel: nothing of it is done, and nothing failed. */
+  cancelled: boolean;
   log: string[];
 }
 
 function job<T>(): Job<T> {
-  return { busy: false, phase: null, since: Date.now(), done: 0, total: 0, result: null, error: null, log: [] };
+  return {
+    busy: false,
+    phase: null,
+    since: Date.now(),
+    done: 0,
+    total: 0,
+    result: null,
+    error: null,
+    cancelled: false,
+    log: [],
+  };
 }
 
 function apply<T>(j: Job<T>, e: JobEvent) {
@@ -190,6 +202,8 @@ class Wizard {
       await this.api.onImage(
         (e) => apply(this.image, e),
         (d) => {
+          // Stopped with Cancel: not ready, and nothing failed.
+          if (d.cancelled) return void Object.assign(this.image, { ...job<Prepared>(), cancelled: true, log: this.image.log });
           this.image.busy = false;
           this.image.result = d.result;
           this.image.error = d.error;
@@ -199,6 +213,8 @@ class Wizard {
         (port, e) => apply((this.jobs[port] ??= job<FlashReport>()), e),
         (port, d) => {
           const j = (this.jobs[port] ??= job<FlashReport>());
+          // Stopped with Cancel: the FIBER is as if it had not been written, its log aside.
+          if (d.cancelled) return void Object.assign(j, { ...job<FlashReport>(), cancelled: true, log: j.log });
           j.busy = false;
           j.result = d.result;
           j.error = d.error;
@@ -219,6 +235,7 @@ class Wizard {
   go(step: StepId) {
     const i = STEPS.indexOf(step);
     if (i > this.reached) return;
+    this.leave(step);
     this.step = step;
   }
 
@@ -229,13 +246,24 @@ class Wizard {
     }
     const i = this.index + 1;
     if (i >= STEPS.length) return;
+    this.leave(STEPS[i]);
     this.step = STEPS[i];
     this.reached = Math.max(this.reached, i);
     this.onEnter();
   }
 
   back() {
-    if (this.index > 0 && !this.writing) this.step = STEPS[this.index - 1];
+    if (this.index === 0 || this.writing) return;
+    this.leave(STEPS[this.index - 1]);
+    this.step = STEPS[this.index - 1];
+  }
+
+  /** On the way from the Write step: a write that failed or was stopped is forgotten, so that
+   * coming back (to the same FIBER, perhaps with other settings) starts as the first time did.
+   * The FIBERs that are written stay written. */
+  private leave(to: StepId) {
+    if (this.step !== "write" || to === "write" || this.writing) return;
+    this.jobs = Object.fromEntries(Object.entries(this.jobs).filter(([, j]) => j.result));
   }
 
   /** Work a step starts by itself when it opens. */

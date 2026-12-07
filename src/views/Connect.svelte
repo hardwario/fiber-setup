@@ -16,6 +16,8 @@
   const boards = $derived(wizard.boards);
   const access = $derived(wizard.access);
   const targets = $derived(wizard.targets);
+  /** Every FIBER found has its memory connected already: pressing RESET is not needed now. */
+  const noReset = $derived(boards.length > 0 && boards.every((b) => b.kind === "gadget"));
   const status = $derived.by((): { tone: "info" | "good" | "warning"; busy: boolean; text: string } => {
     if (boards.length === 0) return { tone: "info", busy: true, text: t().connect.waiting };
     if (boards.length === 1) {
@@ -51,7 +53,7 @@
 
 <!-- What the app sees on USB now, pinned to the top of the page. One thing turns at a time:
      while access is being allowed, its button does. -->
-<Status tone={status.tone} busy={status.busy && !wizard.accessBusy}>{status.text}</Status>
+<Status tone={status.tone} busy={status.busy && !wizard.accessBusy}><Text value={status.text} /></Status>
 
 <!-- Several FIBERs: all are written with the same settings, unless one is unticked. -->
 {#if boards.length > 1}
@@ -77,6 +79,10 @@
     </ul>
     {#if boards.length > MAX_DEVICES}
       <div class="note"><Icon name="info" size={16} /><span>{fill(t().connect.limit, { max: MAX_DEVICES })}</span></div>
+    {/if}
+    <!-- One whose memory is still connected (an earlier write stopped): it needs nothing more. -->
+    {#if boards.some((b) => b.kind === "gadget")}
+      <div class="note"><Icon name="info" size={16} /><span><Text value={t().connect.gadgetNote} /></span></div>
     {/if}
   </section>
 {/if}
@@ -104,7 +110,11 @@
 {/if}
 
 <section class="card pad">
-  <Steps items={t().connect.steps} pictures={{ 2: { src: usb, dark: usbDark, alt: t().connect.picture } }} />
+  <Steps
+    items={t().connect.steps}
+    pictures={{ 2: { src: usb, dark: usbDark, alt: t().connect.picture } }}
+    skip={noReset ? { 2: t().connect.resetNotNeeded } : {}}
+  />
 </section>
 
 {#if boards.length === 0}

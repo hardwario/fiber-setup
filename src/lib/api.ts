@@ -274,8 +274,8 @@ function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (tex
         { phase: "check", total: image.size, ms: 600 },
         { phase: "unpack", total: image.size, ms: 1500 },
       ])
-        .then(() => done({ ok: true, result: prepared, error: null }))
-        .catch((e) => done({ ok: false, result: null, error: String(e.message ?? e) }));
+        .then(() => done({ ok: true, result: prepared, error: null, cancelled: false }))
+        .catch((e) => done({ ok: false, result: null, error: String(e.message ?? e), cancelled }));
     },
     pickImage: async () => null,
     accessStatus: async () => ({ rules_installed: access, pkexec: true }),
@@ -345,6 +345,7 @@ function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (tex
             seconds: 214,
           },
           error: null,
+          cancelled: false,
         });
       };
       const guarded = (job: (d: FlashDevice) => Promise<void>) => async (d: FlashDevice) => {
@@ -352,7 +353,7 @@ function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (tex
           await job(d);
           return true;
         } catch (e) {
-          done(d.port, { ok: false, result: null, error: String((e as Error).message ?? e) });
+          done(d.port, { ok: false, result: null, error: String((e as Error).message ?? e), cancelled });
           return false;
         }
       };
