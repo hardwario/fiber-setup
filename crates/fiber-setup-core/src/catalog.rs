@@ -22,13 +22,13 @@ pub struct OsImage {
 /// first start needs no internet; with nothing ticked the FIBER starts with nothing turned on.
 /// The sha256 and size are those of the published release (its `SHA256SUMS`; 3.60 GB unpacked).
 pub const FIBER_IMAGE: OsImage = OsImage {
-    id: "fiber-platform-1.1.1-image-arm64",
-    name: "FIBER platform 1.1.1",
+    id: "fiber-platform-1.1.2-image-arm64",
+    name: "FIBER platform 1.1.2",
     version: "on Raspberry Pi OS Lite of 2026-12-05",
-    url: "https://github.com/hardwario/fiber-platform/releases/download/v1.1.1/fiber-platform-1.1.1-image-arm64.img.xz",
-    sha256: "90b75cc62b463af04a4f98138165bdbce83b9693aaab510c5e68a01a6eb0178f",
-    size: 659_137_712,
-    file_name: "fiber-platform-1.1.1-image-arm64.img.xz",
+    url: "https://github.com/hardwario/fiber-platform/releases/download/v1.1.2/fiber-platform-1.1.2-image-arm64.img.xz",
+    sha256: "9c5662c521520502882d1f672cc152657da52be1b49dc7ed0230750c49fd7cea",
+    size: 658_173_088,
+    file_name: "fiber-platform-1.1.2-image-arm64.img.xz",
 };
 
 /// A release of the FIBER platform, named by its installer: a new FIBER installs this one, and
@@ -52,8 +52,8 @@ impl PlatformRelease {
 /// same release's `provision/components.yaml`, and moves with it. Its installer is the one inside
 /// [`FIBER_IMAGE`].
 pub const FIBER_PLATFORM: PlatformRelease = PlatformRelease {
-    version: "1.1.1",
-    installer_sha256: "cf08363ea504e34a50604ce4675fd3887c932d1070f6d2d8aed15fa41159dc7d",
+    version: "1.1.2",
+    installer_sha256: "1ae276da2fb38798aa864fed6c6c8160c729b4ffe8f16754b9e648f18980f10f",
 };
 
 #[cfg(test)]
