@@ -17,18 +17,18 @@ pub struct OsImage {
 }
 
 /// The FIBER platform's ready-made image of the release a new FIBER installs ([`FIBER_PLATFORM`]):
-/// Raspberry Pi OS Lite (64-bit) of 2026-10-06 with the release and every component already in
+/// Raspberry Pi OS Lite (64-bit) of 2026-12-05 with the release and every component already in
 /// it, none turned on. FIBER Setup always writes it, whatever is ticked (the platform's D28), so a
 /// first start needs no internet; with nothing ticked the FIBER starts with nothing turned on.
-/// The sha256 and size are those of the published release (its `SHA256SUMS`; 3.70 GB unpacked).
+/// The sha256 and size are those of the published release (its `SHA256SUMS`; 3.60 GB unpacked).
 pub const FIBER_IMAGE: OsImage = OsImage {
-    id: "fiber-platform-1.1.0-image-arm64",
-    name: "FIBER platform 1.1.0",
-    version: "on Raspberry Pi OS Lite of 2026-10-06",
-    url: "https://github.com/hardwario/fiber-platform/releases/download/v1.1.0/fiber-platform-1.1.0-image-arm64.img.xz",
-    sha256: "e33dca91fbb5bbd9008c2c1de0bd9a16408625e79b2d4060f7e723f4438c70a1",
-    size: 656_029_388,
-    file_name: "fiber-platform-1.1.0-image-arm64.img.xz",
+    id: "fiber-platform-1.1.1-image-arm64",
+    name: "FIBER platform 1.1.1",
+    version: "on Raspberry Pi OS Lite of 2026-12-05",
+    url: "https://github.com/hardwario/fiber-platform/releases/download/v1.1.1/fiber-platform-1.1.1-image-arm64.img.xz",
+    sha256: "90b75cc62b463af04a4f98138165bdbce83b9693aaab510c5e68a01a6eb0178f",
+    size: 659_137_712,
+    file_name: "fiber-platform-1.1.1-image-arm64.img.xz",
 };
 
 /// A release of the FIBER platform, named by its installer: a new FIBER installs this one, and
@@ -52,8 +52,8 @@ impl PlatformRelease {
 /// same release's `provision/components.yaml`, and moves with it. Its installer is the one inside
 /// [`FIBER_IMAGE`].
 pub const FIBER_PLATFORM: PlatformRelease = PlatformRelease {
-    version: "1.1.0",
-    installer_sha256: "8640d1296475e72113f41fcbaf197f291ed51bdf9aca9a6fefac57d0bf93c5f8",
+    version: "1.1.1",
+    installer_sha256: "cf08363ea504e34a50604ce4675fd3887c932d1070f6d2d8aed15fa41159dc7d",
 };
 
 #[cfg(test)]
