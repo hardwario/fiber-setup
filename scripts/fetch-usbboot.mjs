@@ -6,9 +6,11 @@
 // Source: the commit pinned below, straight from GitHub, each file checked against its SHA-256.
 // With USBBOOT_DIR set, a usbboot checkout on this computer instead (for trying another gadget).
 //
-// The pin is the commit 0.1.0 was made with: its gadget exposed a FIBER's eMMC on 2026-11-04.
-// Not the release tag before it (20261002-115811): that tag's boot.img is the corrupted one,
-// without kernel modules (usbboot#403), fixed in 861a703.
+// The pin is the release tag 20261202-080006. Its boot.img and config.txt are those of the commit
+// 0.1.0 was made with (d3d51bb), whose gadget exposed a FIBER's eMMC on 2026-11-04; its
+// bootfiles.bin carries the BCM2711 boot loader of 2026-11-17 (before: 2026-10-30). Compare
+// boot.img before moving the pin: the tag 20261002-115811 has the corrupted one, without kernel
+// modules (usbboot#403), fixed in 861a703.
 //
 // On Windows the USB driver's description (packaging/windows/driver) goes into the bundle too;
 // its signed catalog is made when a release is built.
@@ -17,7 +19,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const COMMIT = "d3d51bbe13593555f03a0470d8ca750be1518670";
+const COMMIT = "053c56d3178aedc0be4e1521c72b42e9fd4cdfce";
 const GADGET = "mass-storage-gadget64";
 /** Where each file is in usbboot, where it goes in the bundle, and what it must be. */
 const FILES = [
@@ -30,7 +32,7 @@ const FILES = [
     // The gadget's folder has a link to it.
     from: "firmware/bootfiles.bin",
     to: `${GADGET}/bootfiles.bin`,
-    sha256: "c51ef4d816bc2968ca5eef215ca58ce8e2cd4d68d75eae58b4d450f1b5d3d2a6",
+    sha256: "77bb80cbd6b11909c32cf8ca7d890a02052c6681e01e3380dbc48997429c3b06",
   },
   {
     from: `${GADGET}/config.txt`,
