@@ -216,11 +216,14 @@ the question off.
 
 ### What has been tried
 
-On macOS, with a real FIBER: started over USB, written and read back. Not tried on a real FIBER yet: the
-Windows and the Linux builds, several FIBERs at once, the platform's ready-made image, and the first start
-with the FIBER platform. There the app has run against a simulated FIBER and in automated tests only; the
-first-start script and the progress the app reads have also run in a container with Avahi, against a
-release of the platform built by hand, and in a container of the ready-made image. The German, Slovak and Polish texts have not been
+On macOS, with a real FIBER: started over USB, written and read back. On 2026-11-23 `fiber-setup-cli`
+wrote the platform's ready-made image (release 1.0.1, every component ticked) to two FIBERs: each first
+start was done about 4 minutes after `RESET`, without a download, with SSH and the root grown to the eMMC.
+
+Not tried on a real FIBER yet: the Windows and the Linux builds, several FIBERs at once, and a first start
+on a network without the internet. Those have run against a simulated FIBER and in automated tests; the
+first-start script and the progress the app reads have also run in a container with Avahi, and in a
+container of the ready-made image without a network. The German, Slovak and Polish texts have not been
 read by native speakers. If something does not work for you, please
 [open an issue](https://github.com/hardwario/fiber-setup/issues).
 
