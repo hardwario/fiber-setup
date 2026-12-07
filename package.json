@@ -16,20 +16,20 @@
     "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.4",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@tauri-apps/cli": "^2.12.3",
-    "@tsconfig/svelte": "^5.0.8",
-    "@types/node": "^26.6.5",
-    "playwright-core": "1.65.0",
-    "svelte": "^5.57.2",
-    "svelte-check": "^4.7.7",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tauri-apps/cli": "^2.13.0",
+    "@tsconfig/svelte": "^5.0.9",
+    "@types/node": "^26.6.11",
+    "playwright-core": "1.65.2",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
     "typescript": "~6.0.3",
-    "vite": "^8.3.4",
-    "vitest": "^5.0.5"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22"

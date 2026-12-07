@@ -241,6 +241,7 @@ fn download_with(
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .timeout_per_read(Some(patience.stall))
+        .tls_config(crate::tls())
         .build()
         .into();
     let mut partial = Partial {

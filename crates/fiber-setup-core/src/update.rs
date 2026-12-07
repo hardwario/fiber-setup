@@ -52,6 +52,7 @@ fn fetch(url: &str, current: &Version) -> Result<Option<Release>, CheckError> {
         .timeout_global(Some(TIMEOUT))
         // GitHub's API wants one; it says nothing about the computer or the version.
         .user_agent("fiber-setup")
+        .tls_config(crate::tls())
         .build()
         .into();
     let body = agent

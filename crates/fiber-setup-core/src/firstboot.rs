@@ -180,9 +180,12 @@ pub fn new_instance_id() -> String {
 }
 
 pub fn hash_password(password: &str) -> Result<String> {
-    let params = sha_crypt::Sha512Params::new(sha_crypt::ROUNDS_DEFAULT)
-        .map_err(|e| anyhow::anyhow!("password hash parameters: {e:?}"))?;
-    sha_crypt::sha512_simple(password, &params).map_err(|e| anyhow::anyhow!("hashing the password: {e:?}"))
+    use sha_crypt::PasswordHasher;
+    // SHA-512-crypt (`$6$`), 5000 rounds, a random salt.
+    let hash = sha_crypt::ShaCrypt::default()
+        .hash_password(password.as_bytes())
+        .map_err(|e| anyhow::anyhow!("hashing the password: {e:?}"))?;
+    Ok(hash.to_string())
 }
 
 /// The name of a FIBER with the FIBER platform: `fiber-` and the last 8 characters of its CM4

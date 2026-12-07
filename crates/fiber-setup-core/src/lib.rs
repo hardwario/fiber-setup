@@ -32,3 +32,10 @@ pub use event::{Cancel, Event, Phase};
 
 /// The version of FIBER Setup, written into the first-boot files so a unit tells what set it up.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// TLS for every download: rustls on ring, with the Mozilla roots built in.
+pub(crate) fn tls() -> ureq::tls::TlsConfig {
+    #[expect(deprecated, reason = "ring has no post-quantum key exchange; nothing this app downloads is secret")]
+    let ring = rustls::crypto::ring::default_provider();
+    ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(std::sync::Arc::new(ring)).build()
+}
