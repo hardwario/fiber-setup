@@ -179,11 +179,23 @@ pub fn new_instance_id() -> String {
     format!("fiber-setup-{secs}-{}", hex::encode(bytes))
 }
 
+/// The salt's length in bytes: 12 make the 16 characters of Base64 that SHA-512-crypt takes at
+/// most. sha-crypt's own `hash_password` takes 16 bytes and writes all 22 characters into the
+/// hash; `crypt` on the FIBER reads only 16 of them, gives back another string and so refuses
+/// every password (seen on a FIBER, 2026-12-12).
+const SALT_BYTES: usize = 12;
+
 pub fn hash_password(password: &str) -> Result<String> {
+    let mut salt = [0u8; SALT_BYTES];
+    getrandom::fill(&mut salt).map_err(|e| anyhow::anyhow!("making a salt: {e}"))?;
+    hash_password_with_salt(password, &salt)
+}
+
+fn hash_password_with_salt(password: &str, salt: &[u8; SALT_BYTES]) -> Result<String> {
     use sha_crypt::PasswordHasher;
-    // SHA-512-crypt (`$6$`), 5000 rounds, a random salt.
+    // SHA-512-crypt (`$6$`), 5000 rounds.
     let hash = sha_crypt::ShaCrypt::default()
-        .hash_password(password.as_bytes())
+        .hash_password_with_salt(password.as_bytes(), salt)
         .map_err(|e| anyhow::anyhow!("hashing the password: {e:?}"))?;
     Ok(hash.to_string())
 }
@@ -527,8 +539,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn password_hash_is_sha512_crypt() {
+    fn password_hash_is_sha512_crypt_with_a_salt_of_16_characters() {
         let h = hash_password("correct horse").unwrap();
-        assert!(h.starts_with("$6$"), "{h}");
+        assert!(h.starts_with("$6$rounds=5000$"), "{h}");
+        assert_eq!(h.split('$').nth(3).map(str::len), Some(16), "{h}");
+    }
+
+    #[test]
+    fn password_hash_is_the_one_crypt_makes_on_the_fiber() {
+        // What `crypt` (libxcrypt) on a FIBER gives back for this hash and "hardwario", the same
+        // string, so the password is taken; OpenSSL's `passwd -6` makes the same (2026-12-12).
+        let h = hash_password_with_salt("hardwario", b"FIBER-Setup!").unwrap();
+        assert_eq!(
+            h,
+            "$6$rounds=5000$4ZYE37J9HJ4Rp/L6$sICfQ.CqWsdJj/AkNt3tswZ.pHibRkXQxDfpsGdlJ6KmwgsisSIW3fWgjjoNrUJtFI6PlXXNvuHmoI4tGvmps1"
+        );
     }
 }
