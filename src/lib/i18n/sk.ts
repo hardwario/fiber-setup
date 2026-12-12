@@ -265,6 +265,7 @@ export const sk: Messages = {
     stopped: "Zastavené. FIBER nie je zapísaný.",
     stoppedMany: "Zastavené, nezapísané: {stopped}.",
     deviceStopped: "Zastavené, nezapísané",
+    changed: "Nastavenia sa od posledného zápisu zmenili. Už zapísaný FIBER si ponechá nastavenia, s ktorými bol zapísaný.",
     deviceDone: "Zapísané a skontrolované za {time}",
     resetHint: "Trvá to dlho? Stlačte na FIBER tlačidlo `RESET`: aplikácia potom pokračuje sama.",
   },

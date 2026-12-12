@@ -265,6 +265,7 @@ export const de: Messages = {
     stopped: "Angehalten. Das Schreiben auf den FIBER ist nicht abgeschlossen.",
     stoppedMany: "Angehalten, nicht geschrieben: {stopped}.",
     deviceStopped: "Angehalten, nicht geschrieben",
+    changed: "Die Einstellungen wurden seit dem letzten Schreiben geändert. Ein bereits beschriebener FIBER behält die Einstellungen, mit denen er beschrieben wurde.",
     deviceDone: "In {time} geschrieben und geprüft",
     resetHint: "Dauert es lange? Drücken Sie `RESET` am FIBER: Die App macht dann von selbst weiter.",
   },

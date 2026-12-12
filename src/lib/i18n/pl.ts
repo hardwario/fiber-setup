@@ -265,6 +265,7 @@ export const pl: Messages = {
     stopped: "Zatrzymano. FIBER nie został zapisany.",
     stoppedMany: "Zatrzymano, nie zapisano: {stopped}.",
     deviceStopped: "Zatrzymano, nie zapisano",
+    changed: "Ustawienia zmieniły się od ostatniego zapisu. Już zapisany FIBER zachowuje ustawienia, z którymi został zapisany.",
     deviceDone: "Zapisano i sprawdzono w {time}",
     resetHint: "Długo to trwa? Naciśnij `RESET` na urządzeniu FIBER: aplikacja sama przejdzie dalej.",
   },

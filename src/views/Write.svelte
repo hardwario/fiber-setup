@@ -116,6 +116,12 @@
   <Status tone="info">{t().write.stopped}</Status>
 {/if}
 
+<!-- Settings changed after a FIBER of this round was written: it keeps its own, and its last
+     steps show those; the ones still to write get the new ones. -->
+{#if !wizard.writing && wizard.changed}
+  <div class="note"><Icon name="info" size={16} /><span>{t().write.changed}</span></div>
+{/if}
+
 <section class="card pad summary">
   <h2><Icon name="list-checks" size={16} /> {t().write.what}</h2>
   <div class="row"><Icon name="package" size={15} /><span class="k">{t().steps.image}</span><span>{image?.name}</span></div>

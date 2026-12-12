@@ -2,22 +2,44 @@
   import CopyCommand from "../lib/components/CopyCommand.svelte";
   import Icon from "../lib/components/Icon.svelte";
   import { fill, t } from "../lib/i18n/index.svelte";
+  import { groups } from "../lib/groups";
   import { links } from "../lib/platform";
-  import { wizard } from "../lib/wizard.svelte";
+  import { wizard, type Written } from "../lib/wizard.svelte";
 
-  const f = $derived(wizard.written ?? wizard.form);
   const offer = $derived(wizard.info?.platform ?? null);
-  // The names they were written with: fiber-<serial> with the FIBER platform.
-  const names = $derived(wizard.names);
-  /** The chosen components by their names, in the user's language. */
-  const chosen = $derived(
-    (offer?.components ?? [])
-      .filter((c) => f.components.includes(c.id))
+  // The FIBERs by the names they were written with (fiber-<serial> with the FIBER platform), each
+  // with its own settings: they can differ when the settings were changed between two writes.
+  const fibers = $derived(wizard.fibers);
+  const names = $derived(fibers.map((x) => x.name));
+  /** The network and the software in words, the same for FIBERs written alike. */
+  const network = (s: Written) =>
+    s.network === "wifi"
+      ? fill(t().settings.wifiSummary, { ssid: s.ssid })
+      : s.network === "phone"
+        ? t().settings.phone
+        : t().settings.noneSummary;
+  const software = (s: Written) => {
+    const version = offer?.release.version ?? "";
+    if (s.components.length === 0) return fill(t().done.softwarePlain, { version });
+    const components = (offer?.components ?? [])
+      .filter((c) => s.components.includes(c.id))
       .map((c) => (t().components as Record<string, { title: string } | undefined>)[c.id]?.title ?? c.title)
-      .join(", "),
+      .join(", ");
+    return fill(t().done.softwareFiber, { version, components });
+  };
+  // One group each when all FIBERs were written alike; else one per login, network or software,
+  // each under the names of its FIBERs.
+  const logins = $derived(groups(fibers, (x) => JSON.stringify([x.settings.username, x.settings.password])));
+  const networks = $derived(groups(fibers, (x) => network(x.settings)));
+  const softwares = $derived(groups(fibers, (x) => software(x.settings)));
+  const named = (group: { name: string }[]) => group.map((x) => `${x.name}.local`).join(", ");
+  /** Where the chosen components are reached: by name, a FIBER's own page each (none for a FIBER
+   * without components). */
+  const pages = $derived(
+    fibers
+      .map(({ name, settings: s }) => ({ name, links: links(s.components, s.mqttLan, `${name}.local`) }))
+      .filter((p) => p.links.length > 0),
   );
-  /** Where the chosen components are reached: by name, a FIBER's own page each. */
-  const pages = $derived(names.map((name) => ({ name, links: links(f.components, f.mqttLan, `${name}.local`) })));
   // One FIBER: also by its address, when it was found.
   const found = $derived(names.length === 1 ? wizard.found[names[0]] : undefined);
   // The password it asks for: hidden until the user wants to see it, whatever its length.
@@ -27,43 +49,47 @@
 <section class="card pad">
   <h2><Icon name="terminal" size={16} /> {t().done.loginTitle}</h2>
   <p class="muted">{t().done.loginHint}</p>
-  {#each names as name (name)}
-    <CopyCommand text={`ssh ${f.username}@${name}.local`} />
+  {#each logins as group (group[0].name)}
+    {@const login = group[0].settings}
+    {#if logins.length > 1}<div class="mono fiber">{named(group)}</div>{/if}
+    {#each group as x (x.name)}
+      <CopyCommand text={`ssh ${login.username}@${x.name}.local`} />
+    {/each}
+    {#if found}
+      <p class="muted">{t().done.loginIp}</p>
+      <CopyCommand text={`ssh ${login.username}@${found.ip}`} />
+    {/if}
+    <!-- What it asks for then: the login it was written with. -->
+    <div class="login">
+      <div class="row">
+        <Icon name="user" size={15} /><span class="k">{t().settings.user}</span><span class="mono">{login.username}</span>
+      </div>
+      <div class="row">
+        <Icon name="lock" size={15} /><span class="k">{t().settings.password}</span>
+        <span class="secret">
+          <span class="mono">{shown ? login.password : "••••••••"}</span>
+          <button
+            class="eye"
+            type="button"
+            aria-pressed={shown}
+            aria-label={shown ? t().common.hidePassword : t().common.showPassword}
+            title={shown ? t().common.hidePassword : t().common.showPassword}
+            onclick={() => (shown = !shown)}
+          >
+            <Icon name={shown ? "eye-off" : "eye"} size={16} />
+          </button>
+        </span>
+      </div>
+    </div>
   {/each}
-  {#if found}
-    <p class="muted">{t().done.loginIp}</p>
-    <CopyCommand text={`ssh ${f.username}@${found.ip}`} />
-  {/if}
-  <!-- What it asks for then: the login from the settings. -->
-  <div class="login">
-    <div class="row">
-      <Icon name="user" size={15} /><span class="k">{t().settings.user}</span><span class="mono">{f.username}</span>
-    </div>
-    <div class="row">
-      <Icon name="lock" size={15} /><span class="k">{t().settings.password}</span>
-      <span class="secret">
-        <span class="mono">{shown ? f.password : "••••••••"}</span>
-        <button
-          class="eye"
-          type="button"
-          aria-pressed={shown}
-          aria-label={shown ? t().common.hidePassword : t().common.showPassword}
-          title={shown ? t().common.hidePassword : t().common.showPassword}
-          onclick={() => (shown = !shown)}
-        >
-          <Icon name={shown ? "eye-off" : "eye"} size={16} />
-        </button>
-      </span>
-    </div>
-  </div>
 </section>
 
-{#if pages.some((p) => p.links.length > 0)}
+{#if pages.length > 0}
   <section class="card pad">
     <h2><Icon name="globe" size={16} /> {t().done.servicesTitle}</h2>
     <p class="muted">{t().done.servicesHint}</p>
     {#each pages as page (page.name)}
-      {#if pages.length > 1}<div class="mono fiber">{page.name}.local</div>{/if}
+      {#if fibers.length > 1}<div class="mono fiber">{page.name}.local</div>{/if}
       <ul class="links">
         {#each page.links as l (l.href)}
           <li>
@@ -90,22 +116,23 @@
       >{names.map((n) => `${n}.local`).join(", ")}</span
     >
   </div>
-  <div class="row">
-    <Icon name={f.network === "wifi" ? "wifi" : f.network === "phone" ? "phone" : "ethernet"} size={15} /><span class="k"
-      >{t().done.network}</span
-    ><span
-      >{f.network === "wifi" ? fill(t().settings.wifiSummary, { ssid: f.ssid }) : f.network === "phone" ? t().settings.phone : t().settings.noneSummary}{found
-        ? ` · ${found.ip}`
-        : ""}</span
-    >
-  </div>
-  <div class="row">
-    <Icon name="package" size={15} /><span class="k">{t().done.software}</span><span
-      >{f.components.length > 0
-        ? fill(t().done.softwareFiber, { version: offer?.release.version ?? "", components: chosen })
-        : fill(t().done.softwarePlain, { version: offer?.release.version ?? "" })}</span
-    >
-  </div>
+  {#each networks as group, i (group[0].name)}
+    {@const s = group[0].settings}
+    <div class="row">
+      <Icon name={s.network === "wifi" ? "wifi" : s.network === "phone" ? "phone" : "ethernet"} size={15} /><span class="k"
+        >{i === 0 ? t().done.network : ""}</span
+      ><span
+        >{#if networks.length > 1}<span class="mono">{named(group)}</span>{": "}{/if}{network(s)}{found ? ` · ${found.ip}` : ""}</span
+      >
+    </div>
+  {/each}
+  {#each softwares as group, i (group[0].name)}
+    <div class="row">
+      <Icon name="package" size={15} /><span class="k">{i === 0 ? t().done.software : ""}</span><span
+        >{#if softwares.length > 1}<span class="mono">{named(group)}</span>{": "}{/if}{software(group[0].settings)}</span
+      >
+    </div>
+  {/each}
 </section>
 
 <div class="actions">

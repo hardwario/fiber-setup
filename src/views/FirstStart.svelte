@@ -10,9 +10,16 @@
   import type { Stage } from "../lib/platform";
   import { wizard } from "../lib/wizard.svelte";
 
-  const f = $derived(wizard.written ?? wizard.form);
-  /** Whether the written FIBERs install the FIBER platform. */
-  const fiber = $derived(f.components.length > 0);
+  // Each FIBER with the settings it was written with: they can differ when the settings were
+  // changed between two writes.
+  const fibers = $derived(wizard.fibers);
+  /** Whether a FIBER installs the FIBER platform on its first start. */
+  const installs = (name: string) => (fibers.find((x) => x.name === name)?.settings.components.length ?? 0) > 0;
+  /** How a FIBER is logged in to: with the user it was written with. */
+  const ssh = (name: string) =>
+    `ssh ${fibers.find((x) => x.name === name)?.settings.username ?? wizard.form.username}@${name}.local`;
+  /** Whether any written FIBER installs the FIBER platform: the timeline, the display. */
+  const fiber = $derived(fibers.some((x) => x.settings.components.length > 0));
   let now = $state(Date.now());
 
   // Look for <name>.local every 5 s while this step is open; a search can take a few seconds.
@@ -80,7 +87,7 @@
   const ended = (stage: Stage | undefined) => !!stage && ["ready", "partly", "applyFailed"].includes(stage.kind);
   /** With the FIBER platform a FIBER is through when its installation has ended; without it, when
    * it is on the network. */
-  const through = $derived(names.filter((n) => wizard.found[n] && (!fiber || ended(wizard.stages[n]))).length);
+  const through = $derived(names.filter((n) => wizard.found[n] && (!installs(n) || ended(wizard.stages[n]))).length);
   const firstStage = $derived(wizard.stages[names[0]]);
   // What happens at each point of the timeline: it starts, installs, restarts.
   const GLYPHS = ["power", "download", "refresh"];
@@ -91,7 +98,7 @@
   <Status tone={through === names.length ? "good" : "info"} busy={through < names.length}>
     {fill(t().start.foundMany, { found, total: names.length })}
   </Status>
-{:else if first && fiber}
+{:else if first && installs(names[0])}
   <Status tone={tone(firstStage)} busy={!ended(firstStage) && firstStage?.kind !== "failed"}>
     {fill(t().start.found, { name: `${names[0]}.local`, ip: first.ip })}
     {said(firstStage ?? { kind: "starting" })}
@@ -112,12 +119,12 @@
         {@const stage = wizard.stages[name]}
         <li class:there={!!at}>
           <div class="who">
-            <Icon name={at ? (fiber && !ended(stage) ? "loader" : "circle-check") : "search"} size={15} />
+            <Icon name={at ? (installs(name) && !ended(stage) ? "loader" : "circle-check") : "search"} size={15} />
             <span class="mono">{name}.local</span>
             <span class="where">{at ? at.ip : t().start.rowLooking}</span>
           </div>
-          {#if at && fiber}<div class="stage {tone(stage)}">{said(stage ?? { kind: "starting" })}</div>{/if}
-          {#if at?.ssh}<CopyCommand text={`ssh ${f.username}@${name}.local`} />{/if}
+          {#if at && installs(name)}<div class="stage {tone(stage)}">{said(stage ?? { kind: "starting" })}</div>{/if}
+          {#if at?.ssh}<CopyCommand text={ssh(name)} />{/if}
         </li>
       {/each}
     </ul>
@@ -125,7 +132,7 @@
 {:else if first?.ssh}
   <section class="card pad">
     <p class="muted">{t().start.ssh}</p>
-    <CopyCommand text={`ssh ${f.username}@${names[0]}.local`} />
+    <CopyCommand text={ssh(names[0])} />
   </section>
 {/if}
 {#if found < names.length}

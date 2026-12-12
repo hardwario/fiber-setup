@@ -43,6 +43,18 @@ export const STEP_ICONS: Record<StepId, string> = {
 /** What happens with Wi-Fi: set now, set later from the phone app, or not used. The Ethernet
  * cable is no choice: it always works (DHCP), whatever is chosen here. */
 export type Network = "wifi" | "phone" | "none";
+/** What a write put on a FIBER that its last steps show: how to log in, its network, its
+ * components. */
+export interface Written {
+  username: string;
+  password: string;
+  network: Network;
+  ssid: string;
+  components: string[];
+  mqttLan: boolean;
+  /** Every setting, to tell whether any was changed since. */
+  all: string;
+}
 /** Whether "Wi-Fi later from my phone" is offered. It needs the platform's Bluetooth, which
  * comes with its task T29; until then the choice is hidden. */
 export const PHONE_SETUP = false;
@@ -159,15 +171,9 @@ class Wizard {
   jobs = $state<Record<string, Job<FlashReport>>>({});
   /** From the press of Write until the last FIBER of it is through. */
   batch = $state(false);
-  /** What the writes put on the FIBERs, for the last steps (the form may change after). */
-  written = $state.raw<{
-    username: string;
-    password: string;
-    network: Network;
-    ssid: string;
-    components: string[];
-    mqttLan: boolean;
-  } | null>(null);
+  /** What each write put on its FIBER, by USB port, for the last steps. The settings can be
+   * changed between two writes; a FIBER keeps those it was written with. */
+  writtenWith = $state.raw<Record<string, Written>>({});
   /** Where each written FIBER was found on the network, by its name. */
   found = $state.raw<Record<string, Found>>({});
   /** How far each written FIBER's first start is, by its name. */
@@ -414,9 +420,32 @@ class Wizard {
     return this.batch || Object.values(this.jobs).some((j) => j.busy);
   }
 
-  /** The FIBERs that are written and read back, in the order they were started. */
-  get done(): { port: string; report: FlashReport }[] {
-    return Object.entries(this.jobs).flatMap(([port, j]) => (j.result ? [{ port, report: j.result }] : []));
+  /** The FIBERs that are written and read back, in the order they were started, each with the
+   * settings it was written with. */
+  get done(): { port: string; report: FlashReport; settings: Written }[] {
+    return Object.entries(this.jobs).flatMap(([port, j]) =>
+      j.result ? [{ port, report: j.result, settings: this.writtenWith[port] ?? this.current }] : [],
+    );
+  }
+
+  /** What a write would put on a FIBER now. */
+  get current(): Written {
+    const f = this.form;
+    return {
+      username: f.username,
+      password: f.password,
+      network: f.network,
+      ssid: f.ssid,
+      components: [...f.components],
+      mqttLan: f.mqttLan && f.components.includes("mosquitto"),
+      all: JSON.stringify(this.settings()),
+    };
+  }
+
+  /** A setting was changed since a FIBER of this round was written: it keeps its own. */
+  get changed(): boolean {
+    const now = this.current.all;
+    return this.done.some((d) => d.settings.all !== now);
   }
 
   /** The ports the Write step shows a line for: what was written or tried, then what is to come. */
@@ -456,15 +485,8 @@ class Wizard {
     };
     // The sidebar can reach this step past a half-edited form; never write unchecked settings.
     if (Object.keys(this.errors).length) return fail(t().write.checkSettings);
-    const f = this.form;
-    this.written = {
-      username: f.username,
-      password: f.password,
-      network: f.network,
-      ssid: f.ssid,
-      components: f.components,
-      mqttLan: f.mqttLan && f.components.includes("mosquitto"),
-    };
+    const now = this.current;
+    this.writtenWith = { ...this.writtenWith, ...Object.fromEntries(ports.map((port) => [port, now])) };
     // With the FIBER platform each FIBER is named after its serial number; without it, each
     // gets the next name after those already written.
     const already = this.done.length;
@@ -508,26 +530,33 @@ class Wizard {
     await this.api?.copyText(text);
   }
 
-  /** The name each written FIBER has on the network from its first start: fiber-<serial> with the
-   * FIBER platform, else the one it was given. (Before anything is written: the one from the
-   * settings.) */
-  get names(): string[] {
-    const names = this.done.map((d) => d.report.hostname);
-    return names.length > 0 ? names : [this.form.hostname];
+  /** Each written FIBER by the name it has on the network from its first start (fiber-<serial>
+   * with the FIBER platform, else the one it was given), with the settings it was written with.
+   * Before anything is written: the name and the settings of the form. */
+  get fibers(): { name: string; settings: Written }[] {
+    const fibers = this.done.map((d) => ({ name: d.report.hostname, settings: d.settings }));
+    return fibers.length > 0 ? fibers : [{ name: this.form.hostname, settings: this.current }];
   }
 
-  /** Looks for every written FIBER under its name, all at the same time; with the FIBER
+  get names(): string[] {
+    return this.fibers.map((f) => f.name);
+  }
+
+  /** Looks for every written FIBER under its name, all at the same time; for one with the FIBER
    * platform also how far its first start is. */
   async search() {
     if (!this.api) return;
     const api = this.api;
-    const progress = (this.written?.components ?? this.form.components).length > 0;
-    const looked = await Promise.all(this.names.map(async (name) => [name, await api.findDevice(name, progress)] as const));
-    this.found = Object.fromEntries(looked.flatMap(([name, found]) => (found ? [[name, found]] : [])));
-    if (!progress) return;
+    const looked = await Promise.all(
+      this.fibers.map(async ({ name, settings }) => {
+        const progress = settings.components.length > 0;
+        return [name, progress, await api.findDevice(name, progress)] as const;
+      }),
+    );
+    this.found = Object.fromEntries(looked.flatMap(([name, , found]) => (found ? [[name, found]] : [])));
     const stages = { ...this.stages };
-    for (const [name, found] of looked) {
-      if (!found) continue;
+    for (const [name, progress, found] of looked) {
+      if (!found || !progress) continue;
       const before = stages[name] ?? null;
       const next = stage(found, before);
       const ends = next.kind === "ready" || next.kind === "partly" || next.kind === "applyFailed";
@@ -546,7 +575,7 @@ class Wizard {
   another() {
     // Without the FIBER platform the names go on where they stopped (fiber, fiber-2, ...).
     if (!this.installFiber) this.form.hostname = this.nameAt(Math.max(1, this.done.length));
-    this.written = null;
+    this.writtenWith = {};
     this.api?.nextBoard?.();
     this.jobs = {};
     this.batch = false;

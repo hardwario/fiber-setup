@@ -265,6 +265,7 @@ export const en = {
     stopped: "Stopped. The FIBER is not written.",
     stoppedMany: "Stopped, not written: {stopped}.",
     deviceStopped: "Stopped, not written",
+    changed: "The settings have changed since the last write. A FIBER written already keeps the settings it was written with.",
     deviceDone: "Written and checked in {time}",
     resetHint: "Taking long? Press `RESET` on the FIBER: the app goes on by itself.",
   },
