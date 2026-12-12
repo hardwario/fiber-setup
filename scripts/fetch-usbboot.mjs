@@ -8,9 +8,9 @@
 //
 // The pin is the release tag 20261202-080006. Its boot.img and config.txt are those of the commit
 // 0.1.0 was made with (d3d51bb), whose gadget exposed a FIBER's eMMC on 2026-11-04; its
-// bootfiles.bin carries the BCM2711 boot loader of 2026-11-17 (before: 2026-10-30). Compare
-// boot.img before moving the pin: the tag 20261002-115811 has the corrupted one, without kernel
-// modules (usbboot#403), fixed in 861a703.
+// bootfiles.bin carries the BCM2711 boot loader of 2026-11-17 (before: 2026-10-30), which wrote a
+// FIBER on 2026-12-12. Compare boot.img before moving the pin: the tag 20261002-115811 has the
+// corrupted one, without kernel modules (usbboot#403), fixed in 861a703.
 //
 // On Windows the USB driver's description (packaging/windows/driver) goes into the bundle too;
 // its signed catalog is made when a release is built.
