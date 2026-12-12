@@ -150,7 +150,7 @@ Nine steps in three parts. The step list on the left shows where you are, and *B
 
 **Step 9: Log in to the system**
 
-<img src="docs/images/done.webp" alt="Step 9, Your FIBER is set up: the ssh command by name and by address, the user name and the hidden password, and links to Node-RED and its dashboard">
+<img src="docs/images/done.webp" alt="Step 9, Your FIBER is set up: the ssh command by name and by address, the user name and the hidden password, and Node-RED and its dashboard by address and by name, each with the user name it asks for">
 
 ### Good to know
 

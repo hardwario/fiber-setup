@@ -3,7 +3,8 @@
   import Icon from "../lib/components/Icon.svelte";
   import { fill, t } from "../lib/i18n/index.svelte";
   import { groups } from "../lib/groups";
-  import { links } from "../lib/platform";
+  import { untrack } from "svelte";
+  import { type Link, links } from "../lib/platform";
   import { wizard, type Written } from "../lib/wizard.svelte";
 
   const offer = $derived(wizard.info?.platform ?? null);
@@ -33,15 +34,57 @@
   const networks = $derived(groups(fibers, (x) => network(x.settings)));
   const softwares = $derived(groups(fibers, (x) => software(x.settings)));
   const named = (group: { name: string }[]) => group.map((x) => `${x.name}.local`).join(", ");
-  /** Where the chosen components are reached: by name, a FIBER's own page each (none for a FIBER
-   * without components). */
+
+  // Each FIBER's address: from First start, else looked for here until it is found.
+  let looked = $state<Record<string, string>>({});
+  const ip = (name: string): string | undefined => wizard.found[name]?.ip ?? looked[name];
+
+  /** Where the chosen components are reached, a FIBER's own section each (none for a FIBER
+   * without components): each by the FIBER's address when it is known, and by its name, with the
+   * user name it asks for. */
   const pages = $derived(
     fibers
-      .map(({ name, settings: s }) => ({ name, links: links(s.components, s.mqttLan, `${name}.local`) }))
-      .filter((p) => p.links.length > 0),
+      .map(({ name, settings: s }) => {
+        const address = ip(name);
+        const services = links(s.components, s.mqttLan, `${name}.local`).map((l) => ({
+          ...l,
+          byAddress: address ? l.url(address) : null,
+          login: l.user === "login" ? s.username : l.user === "admin" ? "admin" : null,
+        }));
+        return { name, address, services };
+      })
+      .filter((p) => p.services.length > 0),
   );
+  const GLYPH: Record<Link["label"], string> = {
+    nodeRed: "workflow",
+    dashboard: "gauge",
+    chirpstack: "radio",
+    gateways: "radio-tower",
+    mqtt: "arrow-right-left",
+  };
+
+  // Look every 5 s for a FIBER whose services have no address yet; First start may have been left
+  // before it was found.
+  $effect(() => {
+    let stop = false;
+    const loop = async () => {
+      while (!stop) {
+        const missing = untrack(() => pages.filter((p) => !p.address).map((p) => p.name));
+        if (missing.length === 0 || !wizard.api) return;
+        const api = wizard.api;
+        const got = await Promise.all(missing.map((name) => api.findDevice(name, false).catch(() => null)));
+        if (stop) return;
+        const found = Object.fromEntries(missing.flatMap((name, i) => (got[i] ? [[name, got[i].ip]] : [])));
+        if (Object.keys(found).length > 0) looked = { ...looked, ...found };
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    };
+    loop();
+    return () => (stop = true);
+  });
+
   // One FIBER: also by its address, when it was found.
-  const found = $derived(names.length === 1 ? wizard.found[names[0]] : undefined);
+  const address = $derived(names.length === 1 ? ip(names[0]) : undefined);
   // The password it asks for: hidden until the user wants to see it, whatever its length.
   let shown = $state(false);
 </script>
@@ -55,9 +98,9 @@
     {#each group as x (x.name)}
       <CopyCommand text={`ssh ${login.username}@${x.name}.local`} />
     {/each}
-    {#if found}
+    {#if address}
       <p class="muted">{t().done.loginIp}</p>
-      <CopyCommand text={`ssh ${login.username}@${found.ip}`} />
+      <CopyCommand text={`ssh ${login.username}@${address}`} />
     {/if}
     <!-- What it asks for then: the login it was written with. -->
     <div class="login">
@@ -90,25 +133,51 @@
     <p class="muted">{t().done.servicesHint}</p>
     {#each pages as page (page.name)}
       {#if fibers.length > 1}<div class="mono fiber">{page.name}.local</div>{/if}
-      <ul class="links">
-        {#each page.links as l (l.href)}
+      <ul class="services">
+        {#each page.services as s (s.href)}
           <li>
-            <span class="k">{t().done.links[l.label]}</span>
-            {#if l.href.startsWith("http")}
-              <button class="link mono" type="button" onclick={() => wizard.api?.openLink(l.href)}
-                >{l.href} <Icon name="external" size={12} /></button
-              >
-            {:else}
-              <span class="mono">{l.href}</span>
-            {/if}
-            {#if l.user === "admin"}<span class="muted small">{t().done.admin}</span>{/if}
-            {#if l.label === "gateways"}<span class="muted small under">{t().done.gateways}</span>{/if}
+            <span class="glyph"><Icon name={GLYPH[s.label]} size={18} stroke={1.75} /></span>
+            <div class="service">
+              <div>
+                <span class="title">{t().done.links[s.label]}</span>
+                {#if s.label === "gateways"}<span class="muted small"> · {t().done.gateways}</span>{/if}
+              </div>
+              <dl class="ways">
+                {#if s.byAddress}
+                  <dt>{t().done.address}</dt>
+                  <dd>{@render reach(s.byAddress)}</dd>
+                {/if}
+                <dt>{t().done.name}</dt>
+                <dd>{@render reach(s.href)}</dd>
+                <dt>{t().settings.user}</dt>
+                <dd>
+                  {#if s.login}<code class="mono chip">{s.login}</code>{:else}<span class="muted small">{t().done.noLogin}</span>{/if}
+                </dd>
+              </dl>
+            </div>
           </li>
         {/each}
       </ul>
     {/each}
+    {#if pages.some((p) => p.address)}
+      <div class="note"><Icon name="info" size={16} /><span>{t().done.addressChanges}</span></div>
+    {/if}
+    {#if pages.some((p) => !p.address)}
+      <div class="note"><Icon name="info" size={16} /><span>{t().done.addressLater}</span></div>
+    {/if}
   </section>
 {/if}
+
+<!-- A service's address: a page opens in the browser; the others are for a gateway or a client. -->
+{#snippet reach(href: string)}
+  {#if href.startsWith("http")}
+    <button class="link mono" type="button" onclick={() => wizard.api?.openLink(href)}
+      >{href} <Icon name="external" size={12} /></button
+    >
+  {:else}
+    <span class="mono">{href}</span>
+  {/if}
+{/snippet}
 
 <section class="card pad summary">
   <div class="row">
@@ -122,7 +191,7 @@
       <Icon name={s.network === "wifi" ? "wifi" : s.network === "phone" ? "phone" : "ethernet"} size={15} /><span class="k"
         >{i === 0 ? t().done.network : ""}</span
       ><span
-        >{#if networks.length > 1}<span class="mono">{named(group)}</span>{": "}{/if}{network(s)}{found ? ` · ${found.ip}` : ""}</span
+        >{#if networks.length > 1}<span class="mono">{named(group)}</span>{": "}{/if}{network(s)}{address ? ` · ${address}` : ""}</span
       >
     </div>
   {/each}
@@ -208,31 +277,66 @@
     gap: 10px;
     flex-wrap: wrap;
   }
-  /* A component's page: its name, its address, and ChirpStack's own user name or what a gateway
-     needs. */
-  .links {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  /* A service: its glyph and name, then its address, its name on the network and the user name it
+     asks for, one under the other. */
+  .services {
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  .links li {
+  .services li {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    column-gap: 14px;
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+  }
+  .services li:last-child {
+    padding-bottom: 0;
+  }
+  .glyph {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    box-sizing: border-box;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-2);
+  }
+  .service {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .title {
+    font-weight: 600;
+  }
+  .ways {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
     align-items: baseline;
-    gap: 4px 10px;
+    gap: 6px 14px;
+    margin: 0;
+  }
+  .ways dt {
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+  .ways dd {
+    min-width: 0;
+    margin: 0;
     overflow-wrap: anywhere;
   }
-  .links .k {
-    flex: 0 0 110px;
-    color: var(--text-muted);
-  }
-  /* A note too long to sit beside the address: on its own line, under the address. */
-  .under {
-    flex-basis: 100%;
-    padding-left: 120px;
+  .chip {
+    padding: 1px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-2);
+    -webkit-user-select: text;
+    user-select: text;
   }
   .fiber {
     font-weight: 500;
@@ -243,7 +347,6 @@
     border: 0;
     background: none;
     color: var(--accent);
-    font: inherit;
     cursor: pointer;
     text-align: left;
   }
