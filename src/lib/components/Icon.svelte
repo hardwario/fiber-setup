@@ -79,7 +79,6 @@
 </script>
 
 <svg
-  class:spin={name === "loader"}
   width={size}
   height={size}
   viewBox="0 0 24 24"
@@ -90,11 +89,21 @@
   stroke-linejoin="round"
   aria-hidden="true"
 >
-  {@html ICONS[name] ?? ""}
+  {#if name === "loader"}
+    <g class="spin">{@html ICONS.loader}</g>
+  {:else}
+    {@html ICONS[name] ?? ""}
+  {/if}
 </svg>
 
 <style>
+  /* The loader turns inside its drawing, around the middle of its view box. Turned as a whole,
+     the <svg> wobbled in WebKit (the app's web view on macOS) whenever it sat at a fraction of a
+     pixel, which the layout often gives it. The middle is given as `center`, not as 12px: under
+     the window's page zoom WebKit scales a length in px, and the circle went round in a ring. */
   .spin {
+    transform-box: view-box;
+    transform-origin: center;
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin {
