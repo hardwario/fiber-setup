@@ -224,7 +224,7 @@ function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (tex
   /** The components the last write asked for, for the first start's records. */
   let chosen: string[] = [];
   const appInfo = async (): Promise<AppInfo> => ({
-    version: "1.3.2",
+    version: "1.3.3",
     os: "linux",
     image,
     platform: SIMULATED_OFFER,
