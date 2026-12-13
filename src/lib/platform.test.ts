@@ -65,9 +65,15 @@ describe("the components", () => {
 
   it("give the links of what was chosen", () => {
     const host = "fiber-a1b2c3d4.local";
-    expect(links(["base", "mosquitto", "agent"], false, host)).toEqual([]);
-    expect(links(["mosquitto", "node-red", "chirpstack"], true, host).map((l) => [l.label, l.href, l.user])).toEqual([
+    const none = { mqttLan: false, mqttTls: false };
+    expect(links(["base", "mosquitto", "agent"], none, host)).toEqual([]);
+    expect(links(["mosquitto"], { mqttLan: false, mqttTls: true }, host).map((l) => [l.label, l.href])).toEqual([
+      ["mqtts", "mqtts://fiber-a1b2c3d4.local:8883"],
+    ]);
+    const both = { mqttLan: true, mqttTls: true };
+    expect(links(["mosquitto", "node-red", "chirpstack"], both, host).map((l) => [l.label, l.href, l.user])).toEqual([
       ["mqtt", "mqtt://fiber-a1b2c3d4.local:1884", "login"],
+      ["mqtts", "mqtts://fiber-a1b2c3d4.local:8883", "login"],
       ["nodeRed", "http://fiber-a1b2c3d4.local:1880/", "login"],
       ["dashboard", "http://fiber-a1b2c3d4.local:1880/dashboard", "login"],
       ["chirpstack", "http://fiber-a1b2c3d4.local:8080/", "admin"],

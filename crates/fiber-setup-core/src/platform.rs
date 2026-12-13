@@ -245,12 +245,13 @@ pub fn seed(s: &Settings, release: &PlatformRelease) -> Result<Option<String>> {
          # first start, then overwrites it with zeros and deletes it.\n\
          schema: {SCHEMA}\n\
          components: {{{}}}\n\
-         settings: {{mqtt: {{lan: {}}}, hardware: {{minipcie: {}}}}}\n\
+         settings: {{mqtt: {{lan: {}, tls: {}}}, hardware: {{minipcie: {}}}}}\n\
          login: {{user: {}, password: {}}}\n",
         crate::VERSION,
         release.version,
         components.join(", "),
         s.mqtt_lan,
+        s.mqtt_tls,
         s.minipcie.as_str(),
         q(&s.username),
         q(&s.password),
@@ -317,13 +318,14 @@ mod tests {
         s.password = "a\"b\\c: #d\te\u{7}\u{7f}\u{85}\u{2028}\u{feff}\u{fffe} Dílna 📶".into();
         s.components = ids(&["chirpstack", "agent", "node-red"]);
         s.mqtt_lan = true;
+        s.mqtt_tls = true;
         s.minipcie = MiniPcie::Rak5146;
         let release = PlatformRelease { version: "0.1.0", installer_sha256: "" };
         let expected = r#"# Written by FIBER Setup 1.3.0 for the FIBER platform 0.1.0. The installer reads it on the
 # first start, then overwrites it with zeros and deletes it.
 schema: 1
 components: {base: true, mosquitto: true, agent: true, node-red: true, chirpstack: true}
-settings: {mqtt: {lan: true}, hardware: {minipcie: rak5146}}
+settings: {mqtt: {lan: true, tls: true}, hardware: {minipcie: rak5146}}
 login: {user: "fiber", password: "a\"b\\c: #d\te\u0007\u007f\u0085\u2028\ufeff\ufffe Dílna 📶"}
 "#
         .replace("FIBER Setup 1.3.0", &format!("FIBER Setup {}", crate::VERSION));

@@ -46,9 +46,9 @@
     fibers
       .map(({ name, settings: s }) => {
         const address = ip(name);
-        const services = links(s.components, s.mqttLan, `${name}.local`).map((l) => ({
+        const services = links(s.components, s, `${name}.local`).map((l) => ({
           ...l,
-          byAddress: address ? l.url(address) : null,
+          byAddress: address && !l.byNameOnly ? l.url(address) : null,
           login: l.user === "login" ? s.username : l.user === "admin" ? "admin" : null,
         }));
         return { name, address, services };
@@ -61,6 +61,7 @@
     chirpstack: "radio",
     gateways: "radio-tower",
     mqtt: "arrow-right-left",
+    mqtts: "lock",
   };
 
   // Look every 5 s for a FIBER whose services have no address yet; First start may have been left
@@ -141,6 +142,7 @@
               <div>
                 <span class="title">{t().done.links[s.label]}</span>
                 {#if s.label === "gateways"}<span class="muted small"> · {t().done.gateways}</span>{/if}
+                {#if s.label === "mqtts"}<span class="muted small"> · {t().done.mqtts}</span>{/if}
               </div>
               <dl class="ways">
                 {#if s.byAddress}

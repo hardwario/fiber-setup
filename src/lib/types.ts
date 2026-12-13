@@ -128,6 +128,7 @@ export interface Settings {
   /** The components to install, with what they require; none: a plain Raspberry Pi OS. */
   components: string[];
   mqtt_lan: boolean;
+  mqtt_tls: boolean;
   minipcie: MiniPcie;
 }
 

@@ -139,6 +139,7 @@ export const de: Messages = {
     neededBy: "Wird von {names} benötigt.",
     nothing: "Nichts angehakt: Beim ersten Start wird nichts eingeschaltet. Alle Komponenten bleiben für später ausgeschaltet auf dem FIBER.",
     mqttLan: "Auch aus dem Netzwerk: Port 1884, mit der Anmeldung oben",
+    mqttTls: "Auch aus dem Netzwerk über TLS: Port 8883, mit der Anmeldung oben",
     minipcie: "Karte im Mini-PCIe-Steckplatz",
     minipcieHint: "Der FIBER stellt die zwei Steuerleitungen des Steckplatzes für sie ein.",
     cards: {
@@ -346,6 +347,7 @@ export const de: Messages = {
     servicesTitle: "In Ihrem Netzwerk",
     servicesHint: "Jeder Dienst fragt nach dem Benutzernamen darunter und dem Passwort aus den Einstellungen.",
     gateways: "Semtech UDP Packet Forwarder: das Gateway in ChirpStack hinzufügen",
+    mqtts: "der Client vertraut /etc/fiber/mqtt-ca.crt des FIBER",
     address: "Adresse",
     noLogin: "Keiner, ohne Anmeldung",
     addressChanges: "Die Adresse hat der FIBER von Ihrem Router bekommen, und sie kann sich später ändern. Der Name bleibt.",
@@ -356,6 +358,7 @@ export const de: Messages = {
       chirpstack: "ChirpStack",
       gateways: "Gateways",
       mqtt: "MQTT",
+      mqtts: "MQTT über TLS",
     },
     another: "Weiteren FIBER einrichten",
     docs: "Nächste Schritte: die FIBER-Dokumentation",

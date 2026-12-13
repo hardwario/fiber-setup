@@ -37,10 +37,13 @@ export function toggle(id: string, on: boolean, ticked: string[], all: Component
  * login's user name, ChirpStack's own (`admin`, the platform's T9), or none (the gateways'
  * Semtech UDP packet forwarder has no login). */
 export interface Link {
-  label: "nodeRed" | "dashboard" | "chirpstack" | "gateways" | "mqtt";
+  label: "nodeRed" | "dashboard" | "chirpstack" | "gateways" | "mqtt" | "mqtts";
   url: (host: string) => string;
   /** The setting it needs, as the port in `components.yaml` names it. */
-  when?: "mqtt.lan";
+  when?: "mqtt.lan" | "mqtt.tls";
+  /** Reached by the FIBER's name only: its TLS certificate names no address (the platform's
+   * T70), as the address can change. */
+  byNameOnly?: boolean;
   user: "login" | "admin" | "none";
 }
 
@@ -61,15 +64,27 @@ export const LINKS: Record<string, { port: number; links: Link[] }[]> = {
     // The Gateway Bridge: a gateway's packet forwarder sends to it, up and down on 1700.
     { port: 1700, links: [{ label: "gateways", url: (h) => `udp://${h}:1700`, user: "none" }] },
   ],
-  mosquitto: [{ port: 1884, links: [{ label: "mqtt", url: (h) => `mqtt://${h}:1884`, when: "mqtt.lan", user: "login" }] }],
+  mosquitto: [
+    { port: 1884, links: [{ label: "mqtt", url: (h) => `mqtt://${h}:1884`, when: "mqtt.lan", user: "login" }] },
+    {
+      port: 8883,
+      links: [{ label: "mqtts", url: (h) => `mqtts://${h}:8883`, when: "mqtt.tls", byNameOnly: true, user: "login" }],
+    },
+  ],
 };
 
+/** The settings that open a port, as the seed has them. */
+export interface Opened {
+  mqttLan: boolean;
+  mqttTls: boolean;
+}
+
 /** The pages of the chosen components, for a FIBER called `host`. */
-export function links(components: string[], mqttLan: boolean, host: string): (Link & { href: string })[] {
+export function links(components: string[], opened: Opened, host: string): (Link & { href: string })[] {
+  const open = (when: Link["when"]) =>
+    when === undefined || (when === "mqtt.lan" && opened.mqttLan) || (when === "mqtt.tls" && opened.mqttTls);
   return components.flatMap((id) =>
-    (LINKS[id] ?? []).flatMap((p) =>
-      p.links.filter((l) => l.when !== "mqtt.lan" || mqttLan).map((l) => ({ ...l, href: l.url(host) })),
-    ),
+    (LINKS[id] ?? []).flatMap((p) => p.links.filter((l) => open(l.when)).map((l) => ({ ...l, href: l.url(host) }))),
   );
 }
 

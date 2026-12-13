@@ -52,6 +52,7 @@ export interface Written {
   ssid: string;
   components: string[];
   mqttLan: boolean;
+  mqttTls: boolean;
   /** Every setting, to tell whether any was changed since. */
   all: string;
 }
@@ -152,6 +153,7 @@ class Wizard {
      * release's default when the app starts. None: a plain Raspberry Pi OS. */
     components: [] as string[],
     mqttLan: false,
+    mqttTls: false,
     minipcie: "none" as MiniPcie,
   });
   /** A field shows its error only after the user left it or pressed Next. */
@@ -336,8 +338,9 @@ class Wizard {
       country: f.country,
       timezone: f.timezone.trim() || null,
       components: f.components,
-      // The network listener is Mosquitto's: without it there is nothing to open.
+      // The network listeners are Mosquitto's: without it there is nothing to open.
       mqtt_lan: f.mqttLan && f.components.includes("mosquitto"),
+      mqtt_tls: f.mqttTls && f.components.includes("mosquitto"),
       minipcie: this.installFiber ? f.minipcie : "none",
     };
   }
@@ -438,6 +441,7 @@ class Wizard {
       ssid: f.ssid,
       components: [...f.components],
       mqttLan: f.mqttLan && f.components.includes("mosquitto"),
+      mqttTls: f.mqttTls && f.components.includes("mosquitto"),
       all: JSON.stringify(this.settings()),
     };
   }

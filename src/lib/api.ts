@@ -111,7 +111,7 @@ async function tauriApi(): Promise<Api> {
 /** The release and the components the simulated FIBER offers: those of `image/components.yaml`
  * (a test keeps the two alike), without their sizes, which are not measured yet. */
 export const SIMULATED_OFFER: Offer = {
-  release: { version: "1.1.3", installer_sha256: "69e76bbf94c63046a9298f77cddfcc1c9ed9d19931f14bb567b4d6036dfc6f6c" },
+  release: { version: "1.2.0", installer_sha256: "6793c09e3bfa35eb0646a256f88bcd272408d04c8c4f80faee84aef84b467bf3" },
   components: [
     { id: "base", title: "Basic system configuration", about: "", requires: [], suggests: [], ports: [], size: null },
     {
@@ -123,6 +123,7 @@ export const SIMULATED_OFFER: Offer = {
       ports: [
         { port: 1883, listen: "loopback", protocol: "tcp", when: null },
         { port: 1884, listen: "network", protocol: "tcp", when: "mqtt.lan" },
+        { port: 8883, listen: "network", protocol: "tcp", when: "mqtt.tls" },
       ],
       size: null,
     },
@@ -186,16 +187,16 @@ function simulatedProgress(look: number, components: string[]): Pick<Found, "set
  * of FIBER Setup. */
 function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (text: string) => Promise<void>): Api {
   const image = {
-    id: "fiber-platform-1.1.3-image-arm64",
-    name: "FIBER platform 1.1.3",
+    id: "fiber-platform-1.2.0-image-arm64",
+    name: "FIBER platform 1.2.0",
     version: "on Raspberry Pi OS Lite of 2026-12-05",
     url: "https://github.com/hardwario/fiber-platform/releases/",
-    sha256: "688ee67c238a5c54ac50830b83079bf34ff07822dd998a682967523671a16425",
-    size: 658_197_612,
-    file_name: "fiber-platform-1.1.3-image-arm64.img.xz",
+    sha256: "491e051e99b74fc37ed3df3c8e568eada5b7831806c2b3df9471830eab21d04f",
+    size: 659_456_160,
+    file_name: "fiber-platform-1.2.0-image-arm64.img.xz",
   };
   const prepared: Prepared = {
-    raw: "~/.cache/fiber-setup/688ee67c238a5c54.img",
+    raw: "~/.cache/fiber-setup/491e051e99b74fc3.img",
     size: 3_598_712_832,
     source_sha256: image.sha256,
     official: true,

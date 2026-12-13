@@ -180,6 +180,12 @@
               <span>{t().settings.mqttLan}</span>
             </label>
           {/if}
+          {#if on && c.ports.some((p) => p.when === "mqtt.tls")}
+            <label class="check more-check">
+              <input type="checkbox" bind:checked={f.mqttTls} />
+              <span>{t().settings.mqttTls}</span>
+            </label>
+          {/if}
         </div>
       {/each}
     </div>

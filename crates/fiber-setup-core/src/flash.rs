@@ -483,6 +483,7 @@ mod tests {
             timezone: Some("Europe/Prague".into()),
             components: vec!["agent".into(), "node-red".into()],
             mqtt_lan: false,
+            mqtt_tls: false,
             minipcie: Default::default(),
         }
     }

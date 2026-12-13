@@ -80,6 +80,10 @@ struct FlashArgs {
     /// MQTT for the network too, on port 1884 with the login (the platform's mqtt.lan).
     #[arg(long)]
     mqtt_lan: bool,
+    /// MQTT for the network over TLS, on port 8883 with the login (the platform's mqtt.tls). A
+    /// client trusts the FIBER's /etc/fiber/mqtt-ca.crt and connects by its name.
+    #[arg(long)]
+    mqtt_tls: bool,
     /// The card in the mini-PCIe slot.
     #[arg(long, value_enum, default_value = "none")]
     minipcie: Card,
@@ -245,6 +249,7 @@ fn flash_cmd(a: FlashArgs, cancel: &Cancel) -> Result<()> {
             Some(list) => list.into_iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
         },
         mqtt_lan: a.mqtt_lan,
+        mqtt_tls: a.mqtt_tls,
         minipcie: match a.minipcie {
             Card::None => MiniPcie::None,
             Card::Lte => MiniPcie::Lte,

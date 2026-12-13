@@ -167,10 +167,13 @@ Nine steps in three parts. The step list on the left shows where you are, and *B
   ready-made image named by version and checksum, so a FIBER gets what this FIBER Setup was tested with.
   With nothing ticked, nothing of it is turned on: every component stays on the FIBER, off, for later.
 - **One password.** The user name and password from the settings also open what can be reached from the
-  network: Node-RED, MQTT on port 1884 when you open it, and ChirpStack (whose user name is `admin`). They
-  travel once, in a file on the boot partition that the installer deletes after reading it. LoRaWAN
-  gateways reach ChirpStack on UDP port 1700, which has no login: ChirpStack takes a gateway once it is
-  added there.
+  network: Node-RED, MQTT on port 1884 or over TLS on port 8883 when you open it, and ChirpStack (whose
+  user name is `admin`). They travel once, in a file on the boot partition that the installer deletes
+  after reading it. LoRaWAN gateways reach ChirpStack on UDP port 1700, which has no login: ChirpStack
+  takes a gateway once it is added there.
+- **MQTT over TLS.** Port 8883 has the FIBER's own certificate, which it makes and renews by itself. A
+  client trusts the FIBER's `/etc/fiber/mqtt-ca.crt` and connects by the name `fiber-….local`, not by
+  the address: the certificate names no address, as it can change.
 - **The name.** With the FIBER platform the FIBER is `fiber-<last 8 characters of its serial number>`, on
   your network `fiber-….local`. The app reads the serial number over USB before it writes, so it can show
   the name. With nothing ticked the FIBER keeps the name from the settings.
@@ -247,6 +250,7 @@ FIBER_SETUP_PASSWORD=... FIBER_SETUP_WIFI_PASSWORD=... \
 
 fiber-setup-cli components                    # the FIBER platform's release and its components
 fiber-setup-cli flash ... --components agent,node-red,chirpstack --mqtt-lan
+fiber-setup-cli flash ... --mqtt-tls          # MQTT over TLS on port 8883, with the login
 fiber-setup-cli flash ... --components none   # nothing turned on
 fiber-setup-cli flash ... --to-file out.img   # the same into a file, no FIBER needed
 fiber-setup-cli inspect out.img               # the first-start files on an image or an eMMC

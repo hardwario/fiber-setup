@@ -139,6 +139,7 @@ export const sk: Messages = {
     neededBy: "Prichádza s: {names}.",
     nothing: "Nič nie je zaškrtnuté: pri prvom štarte sa nič nezapne. Všetky súčasti zostanú na FIBER vypnuté, na neskôr.",
     mqttLan: "Aj zo siete: port 1884, s prihlásením vyššie",
+    mqttTls: "Aj zo siete cez TLS: port 8883, s prihlásením vyššie",
     minipcie: "Karta v slote mini-PCIe",
     minipcieHint: "FIBER pre ňu nastaví dve riadiace linky slotu.",
     cards: {
@@ -346,6 +347,7 @@ export const sk: Messages = {
     servicesTitle: "Vo vašej sieti",
     servicesHint: "Každá časť sa pýta na používateľské meno uvedené pod ňou a na heslo z nastavení.",
     gateways: "Semtech UDP packet forwarder: bránu pridajte v ChirpStack",
+    mqtts: "klient dôveruje súboru /etc/fiber/mqtt-ca.crt zo zariadenia FIBER",
     address: "Adresa",
     noLogin: "Žiadne, bez prihlásenia",
     addressChanges: "FIBER dostal adresu od vášho routera a tá sa neskôr môže zmeniť. Názov zostáva.",
@@ -356,6 +358,7 @@ export const sk: Messages = {
       chirpstack: "ChirpStack",
       gateways: "Brány",
       mqtt: "MQTT",
+      mqtts: "MQTT cez TLS",
     },
     another: "Nastaviť ďalší FIBER",
     docs: "Čo ďalej: dokumentácia FIBER",

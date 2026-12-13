@@ -82,6 +82,9 @@ pub struct Settings {
     /// The platform's `mqtt.lan`: MQTT for the network too, on port 1884 with the login.
     #[serde(default)]
     pub mqtt_lan: bool,
+    /// The platform's `mqtt.tls`: MQTT for the network over TLS, on port 8883 with the login.
+    #[serde(default)]
+    pub mqtt_tls: bool,
     /// The platform's `hardware.minipcie`: the card in the mini-PCIe slot.
     #[serde(default)]
     pub minipcie: MiniPcie,
@@ -366,6 +369,7 @@ pub(crate) mod tests {
             timezone: Some("Europe/Prague".into()),
             components: vec!["agent".into(), "node-red".into()],
             mqtt_lan: false,
+            mqtt_tls: false,
             minipcie: MiniPcie::None,
         }
     }
