@@ -5,3 +5,4 @@
 /src-tauri/resources/usbboot
 *.img
 *.img.xz
+.DS_Store
