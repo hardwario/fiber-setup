@@ -111,7 +111,7 @@ async function tauriApi(): Promise<Api> {
 /** The release and the components the simulated FIBER offers: those of `image/components.yaml`
  * (a test keeps the two alike), without their sizes, which are not measured yet. */
 export const SIMULATED_OFFER: Offer = {
-  release: { version: "1.2.0", installer_sha256: "6793c09e3bfa35eb0646a256f88bcd272408d04c8c4f80faee84aef84b467bf3" },
+  release: { version: "1.2.1", installer_sha256: "9a8089f2c7b330b7f5ca26453eb9370cfefef82f11b110d96517737870322bd8" },
   components: [
     { id: "base", title: "Basic system configuration", about: "", requires: [], suggests: [], ports: [], size: null },
     {
@@ -187,16 +187,16 @@ function simulatedProgress(look: number, components: string[]): Pick<Found, "set
  * of FIBER Setup. */
 function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (text: string) => Promise<void>): Api {
   const image = {
-    id: "fiber-platform-1.2.0-image-arm64",
-    name: "FIBER platform 1.2.0",
+    id: "fiber-platform-1.2.1-image-arm64",
+    name: "FIBER platform 1.2.1",
     version: "on Raspberry Pi OS Lite of 2026-12-05",
     url: "https://github.com/hardwario/fiber-platform/releases/",
-    sha256: "491e051e99b74fc37ed3df3c8e568eada5b7831806c2b3df9471830eab21d04f",
-    size: 659_456_160,
-    file_name: "fiber-platform-1.2.0-image-arm64.img.xz",
+    sha256: "8ac27b66f50bde3f1153dcc3a5cd6ca0ac4d2fc6bb868cf03afe13fec5854c20",
+    size: 660_375_076,
+    file_name: "fiber-platform-1.2.1-image-arm64.img.xz",
   };
   const prepared: Prepared = {
-    raw: "~/.cache/fiber-setup/491e051e99b74fc3.img",
+    raw: "~/.cache/fiber-setup/8ac27b66f50bde3f.img",
     size: 3_598_712_832,
     source_sha256: image.sha256,
     official: true,
