@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "fiber-setup"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "fiber-setup-core",
@@ -1023,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "fiber-setup-cli"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1034,7 +1034,7 @@ dependencies = [
 
 [[package]]
 name = "fiber-setup-core"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "fatfs",
