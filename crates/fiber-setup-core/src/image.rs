@@ -1070,12 +1070,15 @@ mod tests {
         assert_eq!(again.raw, p.raw);
         assert_eq!(again.size, p.size);
 
-        // An unpacked image that lost a part is not trusted: it is unpacked again.
-        fs::write(&p.raw, &disk[..disk.len() / 2]).unwrap();
+        // An unpacked image that lost a part is not trusted: it is unpacked again. Windows lets
+        // nobody write into an image in use, so it is let go of first.
+        let raw = p.raw.clone();
+        drop((p, again));
+        fs::write(&raw, &disk[..disk.len() / 2]).unwrap();
         let seen = Seen::default();
         prepare_local(&cache, &file, &seen.sink(), &Cancel::new()).unwrap();
         assert_eq!(seen.phases(), [Phase::Check, Phase::Unpack]);
-        assert_eq!(fs::read(&p.raw).unwrap(), disk);
+        assert_eq!(fs::read(&raw).unwrap(), disk);
     }
 
     #[test]
