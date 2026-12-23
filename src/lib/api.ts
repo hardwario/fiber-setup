@@ -291,7 +291,7 @@ function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (tex
         const since = written.get(port);
         if (since === undefined) {
           // They come up one after another, as they are plugged in.
-          return boardsAsked > 3 + i ? [{ port, kind: "boot", product_id: "2711", serial: null }] : [];
+          return boardsAsked > 3 + i ? [{ port, kind: "boot", product_id: "2711", serial: serialOf(port).slice(-8) }] : [];
         }
         // Written: its memory stays a disk until "RESET", pressed on the Start step, one FIBER
         // after another.

@@ -114,7 +114,7 @@
 {#if many}
   <section class="card pad">
     <ul class="devices">
-      {#each names as name (name)}
+      {#each names as name, i (i)}
         {@const at = wizard.found[name]}
         {@const stage = wizard.stages[name]}
         <li class:there={!!at}>

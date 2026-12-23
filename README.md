@@ -205,7 +205,7 @@ The *Write the software* step then offers two ways:
 
 Either way all of them are started over USB first, so a bad cable or a missing jumper shows at the start. A
 FIBER that fails does not stop the others: it can be written again from the same step, and so can one
-connected later. With the FIBER platform each FIBER is named after its serial number; without it they are
+connected later, also on the cable of one that is written already. With the FIBER platform each FIBER is named after its serial number; without it they are
 numbered on from the name in the settings (`fiber`, `fiber-2`, ...). The steps after the write follow every
 FIBER: which still wait for `RESET`, which are on the network, and the login command of each.
 

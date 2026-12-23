@@ -21,7 +21,8 @@
   const status = $derived.by((): { tone: "info" | "good" | "warning"; busy: boolean; text: string } => {
     if (boards.length === 0) return { tone: "info", busy: true, text: t().connect.waiting };
     if (boards.length === 1) {
-      const found = boards[0].kind === "gadget" ? t().connect.gadget : t().connect.found;
+      const { written, gadget, found: inBoot } = t().connect;
+      const found = wizard.isWritten(boards[0]) ? written : boards[0].kind === "gadget" ? gadget : inBoot;
       return { tone: "good", busy: false, text: fill(found, { port: boards[0].port }) };
     }
     const text = fill(t().connect.foundMany, { count: boards.length, chosen: targets.length });
@@ -72,7 +73,13 @@
             />
             <span class="glyph"><Icon name="usb" size={15} /></span>
             <span class="port">{fill(t().connect.choose, { port: b.port })}</span>
-            <span class="kind">{b.kind === "gadget" ? t().connect.kindGadget : t().connect.kindBoot}</span>
+            <span class="kind"
+              >{wizard.isWritten(b)
+                ? t().connect.kindWritten
+                : b.kind === "gadget"
+                  ? t().connect.kindGadget
+                  : t().connect.kindBoot}</span
+            >
           </label>
         </li>
       {/each}
@@ -81,7 +88,7 @@
       <div class="note"><Icon name="info" size={16} /><span>{fill(t().connect.limit, { max: MAX_DEVICES })}</span></div>
     {/if}
     <!-- One whose memory is still connected (an earlier write stopped): it needs nothing more. -->
-    {#if boards.some((b) => b.kind === "gadget")}
+    {#if boards.some((b) => b.kind === "gadget" && !wizard.isWritten(b))}
       <div class="note"><Icon name="info" size={16} /><span><Text value={t().connect.gadgetNote} /></span></div>
     {/if}
   </section>

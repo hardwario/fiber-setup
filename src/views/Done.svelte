@@ -93,10 +93,10 @@
 <section class="card pad">
   <h2><Icon name="terminal" size={16} /> {t().done.loginTitle}</h2>
   <p class="muted">{t().done.loginHint}</p>
-  {#each logins as group (group[0].name)}
+  {#each logins as group, i (i)}
     {@const login = group[0].settings}
     {#if logins.length > 1}<div class="mono fiber">{named(group)}</div>{/if}
-    {#each group as x (x.name)}
+    {#each group as x, i (i)}
       <CopyCommand text={`ssh ${login.username}@${x.name}.local`} />
     {/each}
     {#if address}
@@ -132,7 +132,7 @@
   <section class="card pad">
     <h2><Icon name="globe" size={16} /> {t().done.servicesTitle}</h2>
     <p class="muted">{t().done.servicesHint}</p>
-    {#each pages as page (page.name)}
+    {#each pages as page, i (i)}
       {#if fibers.length > 1}<div class="mono fiber">{page.name}.local</div>{/if}
       <ul class="services">
         {#each page.services as s (s.href)}
@@ -187,7 +187,7 @@
       >{names.map((n) => `${n}.local`).join(", ")}</span
     >
   </div>
-  {#each networks as group, i (group[0].name)}
+  {#each networks as group, i (i)}
     {@const s = group[0].settings}
     <div class="row">
       <Icon name={s.network === "wifi" ? "wifi" : s.network === "phone" ? "phone" : "ethernet"} size={15} /><span class="k"
@@ -197,7 +197,7 @@
       >
     </div>
   {/each}
-  {#each softwares as group, i (group[0].name)}
+  {#each softwares as group, i (i)}
     <div class="row">
       <Icon name="package" size={15} /><span class="k">{i === 0 ? t().done.software : ""}</span><span
         >{#if softwares.length > 1}<span class="mono">{named(group)}</span>{": "}{/if}{software(group[0].settings)}</span

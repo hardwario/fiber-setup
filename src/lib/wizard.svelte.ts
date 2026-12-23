@@ -106,6 +106,13 @@ function apply<T>(j: Job<T>, e: JobEvent) {
   }
 }
 
+/** The end of a CM4's serial number, by which one FIBER is told from another: in boot mode a board
+ * reports only these 8 characters, with its memory connected all 16. Null when it says nothing. */
+function serialEnd(serial: string | null): string | null {
+  const s = serial?.trim().toLowerCase() ?? "";
+  return /^[0-9a-f]{8,}$/.test(s) ? s.slice(-8) : null;
+}
+
 const HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const USER = /^[a-z][a-z0-9_-]{0,31}$/;
 /** Accounts Raspberry Pi OS already has (as in firstboot.rs). */
@@ -124,7 +131,7 @@ function readDismissed(): string | null {
   }
 }
 
-class Wizard {
+export class Wizard {
   api: Api | null = null;
   /** The browser preview, without the app's backend. */
   simulated = $state(false);
@@ -171,6 +178,12 @@ class Wizard {
 
   /** The write of each FIBER, by its USB port: what it is doing, and how it ended. */
   jobs = $state<Record<string, Job<FlashReport>>>({});
+  /** The FIBERs written in this round whose USB port has another one now. */
+  private moved = $state.raw<{ port: string; job: Job<FlashReport>; settings: Written }[]>([]);
+  /** The name each FIBER was sent with, by its USB port (null: named after its serial number). */
+  private sentAs = $state.raw<Record<string, string | null>>({});
+  /** The names given in the rounds before this one. */
+  private namedBefore = $state.raw<string[]>([]);
   /** From the press of Write until the last FIBER of it is through. */
   batch = $state(false);
   /** What each write put on its FIBER, by USB port, for the last steps. The settings can be
@@ -382,8 +395,30 @@ class Wizard {
     if (!this.api) return;
     this.api.atStep?.(this.step);
     const [boards, access] = await Promise.all([this.api.usbBoards(), this.api.accessStatus()]);
+    this.makeRoom(boards);
     this.boards = boards;
     this.access = access;
+  }
+
+  /** Another FIBER on the port of a written one is a new one, to be written too: the result of the
+   * first moves aside. Without both serial numbers it is taken for the same one, which comes back
+   * in boot mode when RESET was pressed with the jumper still on BOOT. */
+  private makeRoom(boards: UsbBoard[]) {
+    if (this.writing) return;
+    for (const { port, serial } of boards) {
+      const job = this.jobs[port];
+      const now = serialEnd(serial);
+      const before = serialEnd(job?.result?.serial ?? null);
+      if (!now || !before || now === before) continue;
+      this.moved = [...this.moved, { port, job, settings: this.writtenWith[port] ?? this.current }];
+      delete this.jobs[port];
+    }
+  }
+
+  /** Whether a FIBER on USB was written in this round, on this port or on another. */
+  isWritten(b: UsbBoard): boolean {
+    const serial = serialEnd(b.serial);
+    return !!this.jobs[b.port]?.result || (!!serial && this.done.some((d) => serialEnd(d.report.serial) === serial));
   }
 
   /** The USB ports the Write button writes: the FIBERs on USB that are not written yet and that
@@ -392,7 +427,7 @@ class Wizard {
   get toWrite(): string[] {
     const alone = this.boards.length === 1;
     return this.boards
-      .filter((b) => !this.jobs[b.port]?.result && (alone || !this.skipped.includes(b.port)))
+      .filter((b) => !this.isWritten(b) && (alone || !this.skipped.includes(b.port)))
       .slice(0, MAX_DEVICES)
       .map((b) => b.port);
   }
@@ -400,7 +435,7 @@ class Wizard {
   /** The chosen FIBERs: those to write, and those on USB that are written already. */
   get targets(): UsbBoard[] {
     const next = this.toWrite;
-    return this.boards.filter((b) => next.includes(b.port) || !!this.jobs[b.port]?.result);
+    return this.boards.filter((b) => next.includes(b.port) || this.isWritten(b));
   }
 
   /** Whether a FIBER on USB is among those to write. */
@@ -426,8 +461,9 @@ class Wizard {
   /** The FIBERs that are written and read back, in the order they were started, each with the
    * settings it was written with. */
   get done(): { port: string; report: FlashReport; settings: Written }[] {
-    return Object.entries(this.jobs).flatMap(([port, j]) =>
-      j.result ? [{ port, report: j.result, settings: this.writtenWith[port] ?? this.current }] : [],
+    const here = Object.entries(this.jobs).map(([port, job]) => ({ port, job, settings: this.writtenWith[port] }));
+    return [...this.moved, ...here].flatMap(({ port, job, settings }) =>
+      job.result ? [{ port, report: job.result, settings: settings ?? this.current }] : [],
     );
   }
 
@@ -452,19 +488,51 @@ class Wizard {
     return this.done.some((d) => d.settings.all !== now);
   }
 
-  /** The ports the Write step shows a line for: what was written or tried, then what is to come. */
-  get ports(): string[] {
-    return [...new Set([...Object.keys(this.jobs), ...this.toWrite])];
+  /** What the Write step shows a line for: every FIBER written or tried, then those to come. Each
+   * with the name it has or will get (null: named after its serial number once it is written). A
+   * port is there twice when its written FIBER was replaced with another. */
+  get lines(): { port: string; job: Job<FlashReport> | null; name: string | null }[] {
+    const next = this.toWrite.filter((port) => !this.jobs[port]?.busy);
+    const names = this.nextNames(next.length);
+    const given = [...names, ...this.done.map((d) => d.report.hostname)];
+    const ports = [...new Set([...Object.keys(this.jobs), ...this.toWrite])];
+    return [
+      ...this.moved.map(({ port, job }) => ({ port, job, name: job.result?.hostname ?? null })),
+      ...ports.map((port) => {
+        const job = this.jobs[port] ?? null;
+        if (job?.result) return { port, job, name: job.result.hostname };
+        if (next.includes(port)) return { port, job, name: names[next.indexOf(port)] };
+        // Being written, or failed and off USB: the name it was sent with, unless another has it.
+        const sent = this.sentAs[port] ?? null;
+        return { port, job, name: given.includes(sent) ? null : sent };
+      }),
+    ];
   }
 
-  /** The name the `n`th FIBER (from 0) gets without the FIBER software: the one from the settings,
-   * then the next numbers (fiber, fiber-2, fiber-3; bench-7, bench-8). Two FIBERs with one name
-   * would both be <name>.local. */
+  /** The name from the settings (0), and those that count on from it: fiber, fiber-2, fiber-3;
+   * bench-07, bench-08. The first is always as it was typed. */
   nameAt(n: number): string {
-    const m = this.form.hostname.match(/^(.*?)(?:-(\d+))?$/);
-    if (!m) return this.form.hostname;
-    const number = (m[2] ? Number(m[2]) : 1) + n;
-    return (number === 1 ? m[1] : `${m[1]}-${number}`).slice(0, 63);
+    const typed = this.form.hostname;
+    if (n === 0) return typed;
+    // More digits are a date or a serial number, not the number of a FIBER.
+    const [, base, digits] = typed.match(/^(.*?)-(\d{1,6})$/) ?? [null, typed, "1"];
+    const number = `-${String(Number(digits) + n).padStart(digits.length, "0")}`;
+    return base.slice(0, 63 - number.length).replace(/-+$/, "") + number;
+  }
+
+  /** The names the next `count` FIBERs get; null with the FIBER platform, which names each after
+   * its serial number. No name of this round is given again: two FIBERs with one name would both
+   * be <name>.local. Nor is one of an earlier round, unless it was typed in. */
+  private nextNames(count: number): (string | null)[] {
+    if (this.installFiber) return Array<null>(count).fill(null);
+    const writing = Object.keys(this.jobs).filter((port) => this.jobs[port].busy);
+    const taken = new Set([...this.done.map((d) => d.report.hostname), ...writing.map((port) => this.sentAs[port])]);
+    const names: string[] = [];
+    for (let n = 0; names.length < count; n++) {
+      const name = this.nameAt(n);
+      if (!taken.has(name) && (n === 0 || !this.namedBefore.includes(name))) names.push(name);
+    }
+    return names;
   }
 
   async allowAccess() {
@@ -491,13 +559,9 @@ class Wizard {
     if (Object.keys(this.errors).length) return fail(t().write.checkSettings);
     const now = this.current;
     this.writtenWith = { ...this.writtenWith, ...Object.fromEntries(ports.map((port) => [port, now])) };
-    // With the FIBER platform each FIBER is named after its serial number; without it, each
-    // gets the next name after those already written.
-    const already = this.done.length;
-    const devices: FlashDevice[] = ports.map((port, i) => ({
-      port,
-      hostname: this.installFiber ? null : this.nameAt(already + i),
-    }));
+    const names = this.nextNames(ports.length);
+    const devices: FlashDevice[] = ports.map((port, i) => ({ port, hostname: names[i] }));
+    this.sentAs = { ...this.sentAs, ...Object.fromEntries(devices.map((d) => [d.port, d.hostname])) };
     for (const port of ports) this.jobs[port] = { ...job<FlashReport>(), busy: true };
     this.batch = true;
     this.api.flashStart(this.settings(), devices, this.together || devices.length === 1, t().write.macPrompt).catch((e) => {
@@ -577,9 +641,16 @@ class Wizard {
 
   /** More FIBERs with the same settings: back to the jumper, the passwords kept for this session. */
   another() {
-    // Without the FIBER platform the names go on where they stopped (fiber, fiber-2, ...).
-    if (!this.installFiber) this.form.hostname = this.nameAt(Math.max(1, this.done.length));
+    this.namedBefore = [...this.namedBefore, ...this.names];
+    // Without the FIBER platform the names go on with the next free one (fiber, fiber-2, ...).
+    if (!this.installFiber) {
+      let n = 0;
+      while (this.namedBefore.includes(this.nameAt(n))) n++;
+      this.form.hostname = this.nameAt(n);
+    }
     this.writtenWith = {};
+    this.sentAs = {};
+    this.moved = [];
     this.api?.nextBoard?.();
     this.jobs = {};
     this.batch = false;

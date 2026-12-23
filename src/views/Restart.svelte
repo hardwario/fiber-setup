@@ -17,9 +17,8 @@
   // Until this step's own first look, wizard.boards is still an earlier step's list.
   let fresh = $state(false);
   $effect(() => wizard.watchUsb(1500, () => (fresh = true)));
-  const written = $derived(wizard.done.map((d) => d.port));
-  const many = $derived(written.length > 1);
-  const here = $derived(fresh ? wizard.boards.filter((b) => written.includes(b.port)) : []);
+  const many = $derived(wizard.done.length > 1);
+  const here = $derived(fresh ? wizard.boards.filter((b) => wizard.isWritten(b)) : []);
   const waiting = $derived(here.filter((b) => b.kind === "gadget").map((b) => b.port));
   const backInBoot = $derived(here.filter((b) => b.kind === "boot").map((b) => b.port));
   let seen = $state(false);

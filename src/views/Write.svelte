@@ -37,29 +37,23 @@
     return () => clearInterval(tick);
   });
   const stuck = (j: Job<FlashReport>) => j.busy && (j.phase === null || j.phase === "boot") && now - j.since > SLOW;
-  /** The FIBERs of this step, by their USB ports: written, being written, and to be written. */
-  const ports = $derived(wizard.ports);
-  const many = $derived(ports.length > 1);
-  const job = (port: string): Job<FlashReport> => wizard.jobs[port] ?? IDLE;
+  /** The FIBERs of this step: written, being written, and to be written. */
+  const lines = $derived(wizard.lines.map((l) => ({ ...l, job: l.job ?? IDLE })));
+  const ports = $derived([...new Set(lines.map((l) => l.port))]);
+  const many = $derived(lines.length > 1);
   /** One FIBER: its write, shown stage by stage. */
-  const fl = $derived(job(ports[0] ?? ""));
+  const fl = $derived(lines[0]?.job ?? IDLE);
   const written = $derived(wizard.done.length);
-  const failed = $derived(ports.filter((port) => !job(port).busy && job(port).error).length);
+  const failed = $derived(lines.filter(({ job }) => !job.busy && job.error).length);
   /** Stopped with Cancel: neither written nor failed. */
-  const stopped = $derived(ports.filter((port) => job(port).cancelled).length);
+  const stopped = $derived(lines.filter(({ job }) => job.cancelled).length);
 
-  // With the FIBER platform a name comes from the serial number, known once it is written;
-  // without it the FIBERs are numbered on from the name in the settings.
-  const names = $derived(
-    ports.map((port, i) => job(port).result?.hostname ?? (wizard.installFiber ? null : wizard.nameAt(i))),
-  );
   // In the summary: one FIBER's name, or the names of several; with the FIBER platform the
   // pattern they all follow (each line below shows its own once it is written).
-  const name = $derived(
-    many && wizard.installFiber
-      ? `${t().start.hubUnknown}.local`
-      : names.map((n) => `${n ?? t().start.hubUnknown}.local`).join(", "),
-  );
+  const name = $derived.by(() => {
+    if (wizard.installFiber && (many || !lines[0]?.name)) return `${t().start.hubUnknown}.local`;
+    return lines.flatMap((l) => (l.name ? [`${l.name}.local`] : [])).join(", ");
+  });
 
   // The write as the stages it goes through, so that five minutes of it can be followed: each
   // is still to come, running (with its megabytes, when it counts them) or behind.
@@ -82,7 +76,7 @@
   /** Several FIBERs: where each one is. */
   const deviceState = (j: Job<FlashReport>): State => (j.result ? "done" : j.busy ? "now" : j.error ? "failed" : "todo");
 
-  const log = $derived(ports.flatMap((port) => job(port).log.map((line) => (many ? `[${port}] ${line}` : line))));
+  const log = $derived(lines.flatMap(({ port, job }) => job.log.map((line) => (many ? `[${port}] ${line}` : line))));
   let logBox = $state<HTMLPreElement | null>(null);
   $effect(() => {
     void log.length;
@@ -162,8 +156,7 @@
   <h2><Icon name="drive" size={16} /> {t().write.plan}</h2>
   {#if many}
     <ol class="stages">
-      {#each ports as port, i (port)}
-        {@const j = job(port)}
+      {#each lines as { port, job: j, name: own }, i (i)}
         {@const st = deviceState(j)}
         <li class={st}>
           <span class="glyph">
@@ -175,7 +168,7 @@
           <div class="stage">
             <div class="line">
               <span class="label"
-                >{fill(t().connect.choose, { port })}{#if names[i]}<span class="who mono">{names[i]}.local</span>{/if}</span
+                >{fill(t().connect.choose, { port })}{#if own}<span class="who mono">{own}.local</span>{/if}</span
               >
               {#if st === "now" && j.total > 0}<span class="nums tabular">{mb(j.done)} / {mb(j.total)} MB · {percent(j)} %</span>{/if}
             </div>

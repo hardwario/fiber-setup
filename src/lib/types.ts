@@ -109,6 +109,7 @@ export interface UsbBoard {
   port: string;
   kind: "boot" | "gadget";
   product_id: string;
+  /** The CM4's serial number: in boot mode its last 8 characters, as a gadget all 16. */
   serial: string | null;
 }
 
