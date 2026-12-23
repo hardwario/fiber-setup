@@ -250,6 +250,12 @@ export const de: Messages = {
     keep: "Lassen Sie das Kabel angeschlossen, bis das Schreiben fertig ist.",
     macPassword: "macOS fragt nach Ihrem Passwort oder Touch ID, bevor diese App den Speicher des FIBER beschreiben darf.",
     macPrompt: "FIBER Setup muss den Speicher des FIBER beschreiben.",
+    closing: {
+      title: "FIBER Setup schreibt noch",
+      text: "Wenn Sie die App jetzt schließen, wird das Schreiben abgebrochen. Ein FIBER, der nicht fertig ist, startet nicht und muss neu geschrieben werden.",
+      stop: "Abbrechen und schließen",
+      keep: "Weiter schreiben",
+    },
     doneTitle: "Geschrieben und geprüft",
     doneText: "{size} wurden in {time} auf den FIBER geschrieben und fehlerfrei zurückgelesen.",
     serial: "CM4-Seriennummer: {serial}",

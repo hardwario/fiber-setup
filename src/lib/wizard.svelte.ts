@@ -115,9 +115,12 @@ function serialEnd(serial: string | null): string | null {
 
 const HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const USER = /^[a-z][a-z0-9_-]{0,31}$/;
-/** Accounts Raspberry Pi OS already has (as in firstboot.rs). */
-const SYSTEM_USERS = ["root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy",
-  "www-data", "backup", "list", "irc", "nobody", "messagebus", "sshd", "avahi", "polkitd", "systemd-network"];
+/** Accounts the image already has, Raspberry Pi OS's and the FIBER platform's (as in firstboot.rs,
+ * which says what a login under one of these names would do). */
+export const SYSTEM_USERS = ["root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp",
+  "proxy", "www-data", "backup", "list", "irc", "nobody", "messagebus", "sshd", "avahi", "polkitd", "systemd-network",
+  "systemd-timesync", "dhcpcd", "dnsmasq", "mosquitto", "fiber-agent", "nodered", "chirpstack", "gatewaybridge",
+  "redis"];
 const TIMEZONE = /^[A-Za-z0-9/_+-]+$/;
 const utf8 = (s: string) => new TextEncoder().encode(s).length;
 /** The newer version whose notice the user closed; the one after it shows again. */
@@ -564,7 +567,9 @@ export class Wizard {
     this.sentAs = { ...this.sentAs, ...Object.fromEntries(devices.map((d) => [d.port, d.hostname])) };
     for (const port of ports) this.jobs[port] = { ...job<FlashReport>(), busy: true };
     this.batch = true;
-    this.api.flashStart(this.settings(), devices, this.together || devices.length === 1, t().write.macPrompt).catch((e) => {
+    const { macPrompt, closing } = t().write;
+    const together = this.together || devices.length === 1;
+    this.api.flashStart(this.settings(), devices, together, macPrompt, closing).catch((e) => {
       this.batch = false;
       fail(String(e));
     });

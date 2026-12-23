@@ -25,6 +25,10 @@ unsafe_code = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 
+# The checksum of an image of gigabytes, each time a development build starts.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 lto = true
 codegen-units = 1

@@ -14,8 +14,12 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 fatfs = "0.3"
+# The free space on a disk.
+fs4 = "1"
 getrandom = "0.4"
 hex = "0.4"
+# Keeps the computer awake during a write (`awake.rs`).
+keepawake = "0.6"
 liblzma = { version = "0.4", features = ["static"] }
 nusb = "0.2"
 semver = "1"

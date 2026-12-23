@@ -250,6 +250,12 @@ export const cs: Messages = {
     keep: "Nechte kabel připojený, dokud zápis neskončí.",
     macPassword: "macOS se zeptá na vaše heslo nebo Touch ID, než této aplikaci dovolí zapsat paměť FIBER.",
     macPrompt: "FIBER Setup potřebuje zapsat paměť FIBER.",
+    closing: {
+      title: "FIBER Setup ještě zapisuje",
+      text: "Když aplikaci teď zavřete, zápis se zastaví. Nedokončený FIBER se nespustí a je potřeba ho zapsat znovu.",
+      stop: "Zastavit a zavřít",
+      keep: "Pokračovat v zápisu",
+    },
     doneTitle: "Zapsáno a zkontrolováno",
     doneText: "Do FIBER zapsáno {size} a zpětně přečteno bez chyb za {time}.",
     serial: "Sériové číslo CM4: {serial}",

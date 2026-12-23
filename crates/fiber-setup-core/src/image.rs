@@ -1,18 +1,25 @@
 //! Getting the image ready: download (or reuse a copy), check its checksum, unpack it once into
 //! the cache as a raw disk image that the writer copies from.
+//!
+//! The app and the command line share the cache folder, so a job in it holds its lock ([`Job`]).
+//! It keeps two unpacked images, the known one and the last one the user picked, each with its
+//! checksum, and removes what earlier versions and stopped runs left there.
 
 use crate::catalog::{self, OsImage};
 use crate::event::{Cancel, Event, Phase, Sink, Throttle};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const CHUNK: usize = 4 << 20;
+
+/// The file in the cache folder whose lock a job holds while it works there.
+const LOCK: &str = "lock";
 
 /// A raw disk image ready to be written.
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +32,10 @@ pub struct Prepared {
     /// Whether that checksum is one of the images FIBER Setup knows.
     pub official: bool,
     pub name: String,
+    /// Keeps the unpacked image in the cache for as long as this exists: another copy of FIBER
+    /// Setup cleaning the cache leaves an image alone while someone holds its lock.
+    #[serde(skip)]
+    pub in_use: Option<Arc<File>>,
 }
 
 /// The cache folder: `$XDG_CACHE_HOME/fiber-setup` or `~/.cache/fiber-setup`; on Windows
@@ -52,85 +63,324 @@ pub fn status(cache: &Path, image: &OsImage) -> Status {
     Status { image: *image, ready: read_marker(cache, image.sha256).is_some() }
 }
 
+/// The start of the checksum an unpacked image is named by.
+fn short(sha256: &str) -> &str {
+    &sha256[..16.min(sha256.len())]
+}
+
 fn raw_path(cache: &Path, sha256: &str) -> PathBuf {
-    cache.join(format!("{}.img", &sha256[..16.min(sha256.len())]))
+    cache.join(format!("{}.img", short(sha256)))
 }
 
 fn marker_path(cache: &Path, sha256: &str) -> PathBuf {
-    cache.join(format!("{}.img.ok", &sha256[..16.min(sha256.len())]))
+    cache.join(format!("{}.img.ok", short(sha256)))
 }
 
-/// The unpacked image, if a previous run finished unpacking it (the marker is written last).
-fn read_marker(cache: &Path, sha256: &str) -> Option<u64> {
+/// What is known of an unpacked image: written beside it once it is complete.
+#[derive(Debug, PartialEq, Eq)]
+struct Marker {
+    size: u64,
+    /// sha256 of the unpacked image itself.
+    raw_sha256: String,
+    /// The user picked it, so it is not one that a newer FIBER Setup replaces.
+    picked: bool,
+}
+
+/// The marker of an unpacked image, by its checksum or the start of it, if the image is there in
+/// its full size. Up to 1.4.1 a marker had no checksum of the unpacked image; such an image counts
+/// as not there and is unpacked again.
+fn read_marker(cache: &Path, sha256: &str) -> Option<Marker> {
     let text = fs::read_to_string(marker_path(cache, sha256)).ok()?;
     let mut lines = text.lines();
-    if lines.next()? != sha256 {
+    if !lines.next()?.starts_with(sha256) {
         return None;
     }
     let size: u64 = lines.next()?.parse().ok()?;
+    let raw_sha256 = lines.next().filter(|l| l.len() == 64)?.to_string();
+    let picked = lines.next()? == "picked";
     let actual = fs::metadata(raw_path(cache, sha256)).ok()?.len();
-    (actual == size).then_some(size)
+    (actual == size).then_some(Marker { size, raw_sha256, picked })
+}
+
+fn write_marker(cache: &Path, sha256: &str, marker: &Marker) -> Result<()> {
+    let path = marker_path(cache, sha256);
+    let whose = if marker.picked { "picked" } else { "known" };
+    fs::write(&path, format!("{sha256}\n{}\n{}\n{whose}\n", marker.size, marker.raw_sha256))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// A file FIBER Setup itself makes in the cache folder, told by its name. Anything else there is
+/// not ours and stays.
+#[derive(Debug, PartialEq, Eq)]
+enum Ours<'a> {
+    /// `<16 digits>.img`, an unpacked image.
+    Raw(&'a str),
+    /// `<16 digits>.img.ok`, its marker.
+    Marker(&'a str),
+    /// The download of a known image, of this version or an earlier one.
+    Download(&'a str),
+    /// Half a file, of a run that was ended in the middle.
+    Part,
+}
+
+fn ours(name: &str) -> Option<Ours<'_>> {
+    let digits = |s: &str| s.len() == 16 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    // Raspberry Pi OS, which was written before the FIBER platform had its own image, and those.
+    let download = |s: &str| {
+        s == "2026-10-06-raspios-trixie-arm64-lite.img.xz"
+            || s.strip_prefix("fiber-platform-")
+                .and_then(|s| s.strip_suffix("-image-arm64.img.xz"))
+                .is_some_and(|v| semver::Version::parse(v).is_ok())
+    };
+    if let Some(whole) = name.strip_suffix(".part") {
+        return (download(whole) || whole.strip_suffix(".img").is_some_and(digits)).then_some(Ours::Part);
+    }
+    if let Some(id) = name.strip_suffix(".img").filter(|s| digits(s)) {
+        return Some(Ours::Raw(id));
+    }
+    if let Some(id) = name.strip_suffix(".img.ok").filter(|s| digits(s)) {
+        return Some(Ours::Marker(id));
+    }
+    download(name).then_some(Ours::Download(name))
+}
+
+/// Whether someone holds the file's lock: another copy of FIBER Setup that writes from it.
+fn in_use(path: &Path) -> bool {
+    File::open(path).is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
+/// Gigabytes with one decimal, for the free space rounded down and for what is needed up.
+fn gigabytes(bytes: u64, up: bool) -> String {
+    let tenths = if up { bytes.div_ceil(100_000_000) } else { bytes / 100_000_000 };
+    format!("{}.{} GB", tenths / 10, tenths % 10)
+}
+
+/// One job in the cache folder. It has the folder to itself: a second one, of the other program or
+/// of another copy of the app, waits until this one is done.
+struct Job<'a> {
+    cache: &'a Path,
+    /// The image this version writes by itself.
+    known: &'a OsImage,
+    /// The file the user picked, which is never removed even if it lies in the cache.
+    picked: Option<&'a Path>,
+    events: Sink<'a>,
+    cancel: &'a Cancel,
+    /// `None` on a file system without locks; nothing is removed there, as nothing tells what
+    /// another copy works with.
+    lock: Option<File>,
+}
+
+impl<'a> Job<'a> {
+    fn start(
+        cache: &'a Path,
+        known: &'a OsImage,
+        picked: Option<&'a Path>,
+        events: Sink<'a>,
+        cancel: &'a Cancel,
+    ) -> Result<Self> {
+        let path = cache.join(LOCK);
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        let mut job = Self { cache, known, picked, events, cancel, lock: None };
+        let mut waiting = false;
+        loop {
+            match file.try_lock() {
+                Ok(()) => {
+                    job.lock = Some(file);
+                    break;
+                }
+                Err(TryLockError::WouldBlock) => {
+                    if !waiting {
+                        job.log("Another copy of FIBER Setup is getting an image ready; waiting for it");
+                    }
+                    waiting = true;
+                    cancel.check()?;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(TryLockError::Error(e)) => {
+                    job.log(format!("{} cannot be locked: {e}", cache.display()));
+                    break;
+                }
+            }
+        }
+        // Nobody else works here now, so whatever is half done is nobody's.
+        job.remove(|file| matches!(file, Ours::Part));
+        Ok(job)
+    }
+
+    fn log(&self, line: impl Into<String>) {
+        (self.events)(Event::Log { line: line.into() });
+    }
+
+    /// The unpacked image of an earlier run, if it is still what was unpacked. The check after a
+    /// write compares the FIBER with this very file, so a change in it would go onto every FIBER
+    /// unnoticed. One that is not used is removed: another takes its place.
+    fn unpacked(&self, sha256: &str) -> Result<Option<Marker>> {
+        let raw = raw_path(self.cache, sha256);
+        if let Some(marker) = read_marker(self.cache, sha256) {
+            self.log(format!("Checking the unpacked image {}", raw.display()));
+            match hash_file(&raw, self.events, self.cancel) {
+                Ok(now) if now == marker.raw_sha256 => {
+                    let picked = sha256 != self.known.sha256;
+                    if picked == marker.picked {
+                        return Ok(Some(marker));
+                    }
+                    // It was picked once and is the known one now, or the other way round.
+                    let marker = Marker { picked, ..marker };
+                    write_marker(self.cache, sha256, &marker)?;
+                    return Ok(Some(marker));
+                }
+                Ok(_) => self.log("It is not what was unpacked, so it is not used"),
+                Err(e) if crate::event::was_cancelled(&e) => return Err(e),
+                Err(e) => self.log(format!("It cannot be read, so it is not used: {e:#}")),
+            }
+        }
+        let _ = fs::remove_file(marker_path(self.cache, sha256));
+        let _ = fs::remove_file(&raw);
+        Ok(None)
+    }
+
+    /// Unpacks `xz`, whose checksum is `sha256`, into the cache.
+    fn unpack(&self, xz: &Path, sha256: &str) -> Result<Marker> {
+        // A file whose size cannot be told is left to run into the end of the disk.
+        self.make_room(sha256, unpacked_size(xz).unwrap_or(0))?;
+        let (size, raw_sha256) = unpack(xz, &raw_path(self.cache, sha256), self.events, self.cancel)?;
+        let marker = Marker { size, raw_sha256, picked: sha256 != self.known.sha256 };
+        write_marker(self.cache, sha256, &marker)?;
+        Ok(marker)
+    }
+
+    /// Makes sure that `need` bytes fit on the disk, before gigabytes are written in vain. What is
+    /// no longer needed goes first, if that is what it takes.
+    fn make_room(&self, sha256: &str, need: u64) -> Result<()> {
+        // Not every file system tells; there the writing itself finds the end of the disk.
+        let free = || fs4::available_space(self.cache).unwrap_or(u64::MAX);
+        if free() < need {
+            self.tidy(sha256);
+        }
+        let free = free();
+        if free < need {
+            bail!(
+                "not enough space on the disk: the image needs {} in {}, {} is free",
+                gigabytes(need, true),
+                self.cache.display(),
+                gigabytes(free, false)
+            );
+        }
+        Ok(())
+    }
+
+    /// Removes what nobody will use again, now that the image of `sha256` is the current one: the
+    /// images of earlier versions, every picked one but the last, and the download of an image
+    /// that is unpacked.
+    fn tidy(&self, sha256: &str) {
+        let known_is_current = sha256 == self.known.sha256;
+        let keep = |id: &str| {
+            id == short(sha256)
+                || id == short(self.known.sha256)
+                || (known_is_current && read_marker(self.cache, id).is_some_and(|m| m.picked))
+        };
+        let unpacked = read_marker(self.cache, self.known.sha256).is_some();
+        self.remove(|file| match file {
+            Ours::Raw(id) | Ours::Marker(id) => !keep(id),
+            Ours::Download(name) => unpacked || *name != self.known.file_name,
+            Ours::Part => true,
+        });
+    }
+
+    /// Removes those of our files in the cache for which `which` says so, but never an image that
+    /// is in use nor the file the user picked.
+    fn remove(&self, which: impl Fn(&Ours) -> bool) {
+        if self.lock.is_none() {
+            return;
+        }
+        let picked = self.picked.and_then(|p| p.canonicalize().ok());
+        let Ok(entries) = fs::read_dir(self.cache) else { return };
+        // Judged all together first: whether an image stays depends on its marker too.
+        let names: Vec<String> = entries.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+        let gone: Vec<(&String, Ours)> =
+            names.iter().filter_map(|name| Some((name, ours(name)?))).filter(|(_, file)| which(file)).collect();
+        for (name, file) in gone {
+            let path = self.cache.join(name);
+            // A marker goes and stays with its image.
+            let image = if let Ours::Marker(id) = file { raw_path(self.cache, id) } else { path.clone() };
+            if in_use(&image) || (picked.is_some() && image.canonicalize().ok() == picked) {
+                continue;
+            }
+            let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if fs::remove_file(&path).is_ok() && !matches!(file, Ours::Marker(_)) {
+                self.log(format!("Removed {} ({}), no longer needed", path.display(), gigabytes(size, true)));
+            }
+        }
+    }
+
+    /// The image in the cache, ready to be written.
+    fn ready(&self, sha256: &str, size: u64, official: bool, name: String) -> Prepared {
+        let raw = raw_path(self.cache, sha256);
+        let in_use = File::open(&raw).ok().filter(|f| f.try_lock_shared().is_ok()).map(Arc::new);
+        Prepared { raw, size, source_sha256: sha256.to_string(), official, name, in_use }
+    }
 }
 
 /// The known image: reuse what is cached, else download it, check it and unpack it.
 pub fn prepare_official(cache: &Path, image: &OsImage, events: Sink<'_>, cancel: &Cancel) -> Result<Prepared> {
     fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
-    let done = |size| Prepared {
-        raw: raw_path(cache, image.sha256),
-        size,
-        source_sha256: image.sha256.to_string(),
-        official: true,
-        name: format!("{} ({})", image.name, image.version),
+    let job = Job::start(cache, image, None, events, cancel)?;
+    let marker = match job.unpacked(image.sha256)? {
+        Some(marker) => marker,
+        None => job.unpack(&downloaded(&job)?, image.sha256)?,
     };
-    if let Some(size) = read_marker(cache, image.sha256) {
-        events(Event::Log { line: format!("Using the unpacked image in {}", cache.display()) });
-        return Ok(done(size));
-    }
+    job.tidy(image.sha256);
+    Ok(job.ready(image.sha256, marker.size, true, format!("{} ({})", image.name, image.version)))
+}
 
-    let mut compressed: Option<PathBuf> = None;
-    let path = cache.join(image.file_name);
+/// The known image as it is published: the download of an earlier run that was stopped before it
+/// unpacked it, or a new one.
+fn downloaded(job: &Job<'_>) -> Result<PathBuf> {
+    let image = job.known;
+    let path = job.cache.join(image.file_name);
     if fs::metadata(&path).map(|m| m.len() == image.size).unwrap_or(false) {
-        events(Event::Log { line: format!("Checking {}", path.display()) });
-        let sha = hash_file(&path, events, cancel)?;
-        if sha == image.sha256 {
-            compressed = Some(path);
-        } else {
-            events(Event::Log { line: format!("{} has another checksum, not used", path.display()) });
+        job.log(format!("Checking {}", path.display()));
+        if hash_file(&path, job.events, job.cancel)? == image.sha256 {
+            return Ok(path);
         }
+        job.log(format!("{} has another checksum, not used", path.display()));
+        let _ = fs::remove_file(&path);
     }
-    let compressed = match compressed {
-        Some(p) => p,
-        None => download(cache, image, events, cancel)?,
-    };
-    let size = unpack(&compressed, &raw_path(cache, image.sha256), events, cancel)?;
-    fs::write(marker_path(cache, image.sha256), format!("{}\n{}\n", image.sha256, size))?;
-    Ok(done(size))
+    job.make_room(image.sha256, image.size.saturating_add(image.unpacked_size))?;
+    download(job.cache, image, job.events, job.cancel)
 }
 
 /// An image file the user picked: `.img.xz` is checked and unpacked into the cache, a raw `.img`
 /// is used where it is.
 pub fn prepare_local(cache: &Path, path: &Path, events: Sink<'_>, cancel: &Cancel) -> Result<Prepared> {
+    prepare_picked(cache, path, &catalog::FIBER_IMAGE, events, cancel)
+}
+
+fn prepare_picked(cache: &Path, path: &Path, known: &OsImage, events: Sink<'_>, cancel: &Cancel) -> Result<Prepared> {
     fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
     let sha = hash_file(path, events, cancel)?;
-    let official = sha == catalog::FIBER_IMAGE.sha256;
+    let official = sha == known.sha256;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if is_xz(path)? {
-        let size = match read_marker(cache, &sha) {
-            Some(size) => size,
-            None => {
-                let size = unpack(path, &raw_path(cache, &sha), events, cancel)?;
-                fs::write(marker_path(cache, &sha), format!("{sha}\n{size}\n"))?;
-                size
-            }
+        let job = Job::start(cache, known, Some(path), events, cancel)?;
+        let marker = match job.unpacked(&sha)? {
+            Some(marker) => marker,
+            None => job.unpack(path, &sha)?,
         };
-        Ok(Prepared { raw: raw_path(cache, &sha), size, source_sha256: sha, official, name })
+        job.tidy(&sha);
+        Ok(job.ready(&sha, marker.size, official, name))
     } else {
         let size = fs::metadata(path)?.len();
         if !size.is_multiple_of(crate::mbr::SECTOR) {
             bail!("{} is not a disk image (its size is not a whole number of sectors)", path.display());
         }
         crate::mbr::boot_partition(path)?;
-        Ok(Prepared { raw: path.to_path_buf(), size, source_sha256: sha, official, name })
+        Ok(Prepared { raw: path.to_path_buf(), size, source_sha256: sha, official, name, in_use: None })
     }
 }
 
@@ -370,7 +620,7 @@ fn fetch(
 /// Counts the compressed bytes read, for the unpack progress.
 struct Counting<R> {
     inner: R,
-    count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    count: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl<R: Read> Read for Counting<R> {
@@ -381,12 +631,56 @@ impl<R: Read> Read for Counting<R> {
     }
 }
 
-/// Unpacks an `.xz` file into `<raw>.part` and renames it when complete.
-fn unpack(xz: &Path, raw: &Path, events: Sink<'_>, cancel: &Cancel) -> Result<u64> {
+/// The size of what an `.xz` file unpacks to, from the index at its end: a footer of 12 bytes, and
+/// before it the sizes of each block. `None` for a file that is not one whole stream, whose sizes
+/// are not all in one place.
+fn unpacked_size(xz: &Path) -> Option<u64> {
+    fn number(index: &mut &[u8]) -> Option<u64> {
+        let mut value = 0u64;
+        for shift in (0..63).step_by(7) {
+            let (byte, rest) = index.split_first()?;
+            *index = rest;
+            value |= u64::from(byte & 0x7F) << shift;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+        }
+        None
+    }
+    let mut file = File::open(xz).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut footer = [0u8; 12];
+    file.seek(SeekFrom::Start(len.checked_sub(12)?)).ok()?;
+    file.read_exact(&mut footer).ok()?;
+    if &footer[10..] != b"YZ" {
+        return None;
+    }
+    let size = (u64::from(u32::from_le_bytes([footer[4], footer[5], footer[6], footer[7]])) + 1) * 4;
+    // An index of megabytes would be one of hundreds of thousands of blocks.
+    if size > 16 << 20 {
+        return None;
+    }
+    let mut index = vec![0u8; size as usize];
+    file.seek(SeekFrom::Start(len.checked_sub(12 + size)?)).ok()?;
+    file.read_exact(&mut index).ok()?;
+    let mut index = index.strip_prefix(&[0u8])?;
+    let blocks = number(&mut index)?;
+    let (mut packed, mut unpacked) = (0u64, 0u64);
+    for _ in 0..blocks {
+        packed = packed.checked_add(number(&mut index)?.checked_next_multiple_of(4)?)?;
+        unpacked = unpacked.checked_add(number(&mut index)?)?;
+    }
+    // The header of 12 bytes, the blocks, the index and the footer are all there is.
+    (packed.checked_add(24 + size)? == len).then_some(unpacked)
+}
+
+/// Unpacks an `.xz` file into `<raw>.part` and renames it when complete. Returns the size and the
+/// checksum of what it unpacked to.
+fn unpack(xz: &Path, raw: &Path, events: Sink<'_>, cancel: &Cancel) -> Result<(u64, String)> {
     events(Event::Phase { phase: Phase::Unpack });
     let input = File::open(xz).with_context(|| format!("opening {}", xz.display()))?;
     let total = input.metadata()?.len();
-    let count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut decoder = liblzma::read::XzDecoder::new_multi_decoder(Counting {
         inner: std::io::BufReader::new(input),
         count: count.clone(),
@@ -399,13 +693,15 @@ fn unpack(xz: &Path, raw: &Path, events: Sink<'_>, cancel: &Cancel) -> Result<u6
     let mut throttle = Throttle::new(Phase::Unpack, total);
     let mut buf = vec![0u8; CHUNK];
     let mut size = 0u64;
+    let mut hasher = Sha256::new();
     loop {
         cancel.check()?;
         let n = decoder.read(&mut buf).with_context(|| format!("unpacking {}", xz.display()))?;
         if n == 0 {
             break;
         }
-        out.write_all(&buf[..n])?;
+        out.write_all(&buf[..n]).with_context(|| format!("writing {}", part.0.display()))?;
+        hasher.update(&buf[..n]);
         size += n as u64;
         throttle.report(events, count.load(std::sync::atomic::Ordering::Relaxed));
     }
@@ -418,7 +714,7 @@ fn unpack(xz: &Path, raw: &Path, events: Sink<'_>, cancel: &Cancel) -> Result<u6
     // Checked before it gets its name: what is no disk image must not stay in the cache.
     crate::mbr::boot_partition(&part.0)?;
     part.finish(raw)?;
-    Ok(size)
+    Ok((size, hex::encode(hasher.finalize())))
 }
 
 #[cfg(test)]
@@ -426,7 +722,7 @@ mod tests {
     use super::*;
     use std::io::BufRead;
     use std::net::{TcpListener, TcpStream};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     /// What the test server does with one connection, after reading the request.
     #[derive(Clone, Copy)]
@@ -541,7 +837,8 @@ mod tests {
             url: Box::leak(url.to_string().into_boxed_str()),
             sha256: Box::leak(sha256(file).into_boxed_str()),
             size: file.len() as u64,
-            file_name: "image.img.xz",
+            unpacked_size: crate::testimg::SIZE as u64,
+            file_name: "fiber-platform-9.0.0-image-arm64.img.xz",
         }
     }
 
@@ -569,9 +866,10 @@ mod tests {
         log.iter().filter(|l| l.starts_with("The download stopped")).count()
     }
 
+    /// What is in the cache, without the file for its lock.
     fn files(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> =
-            fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let names = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+        let mut names: Vec<String> = names.filter(|n| n != LOCK).collect();
         names.sort();
         names
     }
@@ -584,9 +882,9 @@ mod tests {
         let image = image_at(&server.url, &file);
         let (result, log) = run(cache.path(), &image, &Cancel::new(), &QUICK);
         let path = result.unwrap();
-        assert_eq!(path, cache.path().join("image.img.xz"));
+        assert_eq!(path, cache.path().join(image.file_name));
         assert_eq!(fs::read(&path).unwrap(), file);
-        assert_eq!(files(cache.path()), ["image.img.xz"]);
+        assert_eq!(files(cache.path()), [image.file_name]);
         assert_eq!(*server.asked.lock().unwrap(), [None]);
         assert_eq!(stops(&log), 0);
     }
@@ -602,7 +900,7 @@ mod tests {
         // Each new connection asked for the rest, from where the one before it stopped.
         assert_eq!(*server.asked.lock().unwrap(), [None, Some(100_000), Some(150_000), Some(150_000)]);
         assert_eq!(stops(&log), 3, "{log:?}");
-        assert_eq!(files(cache.path()), ["image.img.xz"]);
+        assert_eq!(files(cache.path()), [image.file_name]);
     }
 
     #[test]
@@ -765,11 +1063,12 @@ mod tests {
         let short = &p.source_sha256[..16];
         assert_eq!(files(&cache), [format!("{short}.img"), format!("{short}.img.ok")]);
 
-        // The second time it is there already.
+        // The second time it is there already: both files are checked, nothing is unpacked.
         let seen = Seen::default();
         let again = prepare_local(&cache, &file, &seen.sink(), &Cancel::new()).unwrap();
-        assert_eq!(seen.phases(), [Phase::Check]);
+        assert_eq!(seen.phases(), [Phase::Check, Phase::Check]);
         assert_eq!(again.raw, p.raw);
+        assert_eq!(again.size, p.size);
 
         // An unpacked image that lost a part is not trusted: it is unpacked again.
         fs::write(&p.raw, &disk[..disk.len() / 2]).unwrap();
@@ -849,22 +1148,37 @@ mod tests {
         assert_eq!(fs::read(&p.raw).unwrap(), disk);
         assert!(status(&cache, &image).ready);
 
-        // Ready: neither the server nor the files are touched again.
+        // Its download has served and is gone.
+        let short = &image.sha256[..16];
+        assert_eq!(files(&cache), [format!("{short}.img"), format!("{short}.img.ok")]);
+
+        // The next time the unpacked image is checked, and nothing else happens.
         let seen = Seen::default();
         let again = prepare_official(&cache, &image, &seen.sink(), &Cancel::new()).unwrap();
-        assert!(seen.phases().is_empty());
+        assert_eq!(seen.phases(), [Phase::Check]);
         assert_eq!(again.raw, p.raw);
         assert_eq!(server.asked.lock().unwrap().len(), 1);
 
-        // Without the unpacked image, the downloaded file is checked and unpacked again.
+        // Stopped while it unpacks: the download stays, and is checked and unpacked the next time.
         fs::remove_file(&p.raw).unwrap();
         assert!(!status(&cache, &image).ready);
+        let cancel = Cancel::new();
+        let stop = cancel.clone();
+        let stopping = |e| {
+            if matches!(e, Event::Phase { phase: Phase::Unpack }) {
+                stop.cancel();
+            }
+        };
+        let error = prepare_official(&cache, &image, &stopping, &cancel).unwrap_err();
+        assert!(crate::event::was_cancelled(&error), "{error:#}");
+        assert_eq!(files(&cache), [image.file_name]);
+        assert_eq!(server.asked.lock().unwrap().len(), 2);
         let seen = Seen::default();
         prepare_official(&cache, &image, &seen.sink(), &Cancel::new()).unwrap();
         assert_eq!(seen.phases(), [Phase::Check, Phase::Unpack]);
-        assert_eq!(server.asked.lock().unwrap().len(), 1);
+        assert_eq!(server.asked.lock().unwrap().len(), 2);
 
-        // A downloaded file of the right size and the wrong content is downloaded anew.
+        // A download of the right size and the wrong content is downloaded anew.
         fs::remove_file(&p.raw).unwrap();
         let mut damaged = packed.clone();
         damaged[1000] ^= 1;
@@ -872,8 +1186,238 @@ mod tests {
         let seen = Seen::default();
         prepare_official(&cache, &image, &seen.sink(), &Cancel::new()).unwrap();
         assert_eq!(seen.phases(), [Phase::Check, Phase::Download, Phase::Unpack]);
-        assert_eq!(server.asked.lock().unwrap().len(), 2);
-        assert_eq!(fs::read(cache.join(image.file_name)).unwrap(), packed);
+        assert_eq!(server.asked.lock().unwrap().len(), 3);
         assert_eq!(fs::read(&p.raw).unwrap(), disk);
+    }
+
+    /// A disk image like the others but for its last byte, and packed.
+    fn another(last: u8) -> (Vec<u8>, Vec<u8>) {
+        let mut disk = crate::testimg::disk();
+        *disk.last_mut().unwrap() = last;
+        let packed = crate::testimg::xz(&disk);
+        (disk, packed)
+    }
+
+    /// The names of an unpacked image and its marker.
+    fn pair(packed: &[u8]) -> [String; 2] {
+        let sha = sha256(packed);
+        [format!("{}.img", &sha[..16]), format!("{}.img.ok", &sha[..16])]
+    }
+
+    fn sorted<const N: usize>(pairs: [[String; 2]; N]) -> Vec<String> {
+        let mut names: Vec<String> = pairs.into_iter().flatten().collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_changed_image_in_the_cache_is_never_written() {
+        let (disk, packed) = another(1);
+        let server = serve(packed.clone(), vec![]);
+        let image = image_at(&server.url, &packed);
+        let t = tempfile::tempdir().unwrap();
+        let raw = prepare_official(t.path(), &image, &|_| {}, &Cancel::new()).unwrap().raw;
+
+        // One byte of it, in the right size: what a bad disk or another program does.
+        let mut changed = disk.clone();
+        changed[5_000_000] ^= 1;
+        fs::write(&raw, &changed).unwrap();
+        let seen = Seen::default();
+        prepare_official(t.path(), &image, &seen.sink(), &Cancel::new()).unwrap();
+        assert_eq!(seen.phases(), [Phase::Check, Phase::Download, Phase::Unpack]);
+        assert_eq!(fs::read(&raw).unwrap(), disk);
+
+        // The marker of an earlier version says nothing about the content: unpacked again.
+        fs::write(&raw, &changed).unwrap();
+        fs::write(marker_path(t.path(), image.sha256), format!("{}\n{}\n", image.sha256, disk.len())).unwrap();
+        assert!(!status(t.path(), &image).ready);
+        prepare_official(t.path(), &image, &|_| {}, &Cancel::new()).unwrap();
+        assert_eq!(fs::read(&raw).unwrap(), disk);
+        assert!(status(t.path(), &image).ready);
+    }
+
+    /// Two copies of FIBER Setup on one cache: the second starts in the middle of the first one's
+    /// unpacking. Without the lock it emptied the file under the first one's hands.
+    #[test]
+    fn a_second_copy_waits_for_the_first() {
+        let t = tempfile::tempdir().unwrap();
+        let cache = t.path().join("cache");
+        let (disk, packed) = another(1);
+        let file = t.path().join("my.img.xz");
+        fs::write(&file, &packed).unwrap();
+
+        let (started, unpacking) = mpsc::channel();
+        let (go_on, waits) = mpsc::channel::<()>();
+        let (started, waits) = (Mutex::new(started), Mutex::new(waits));
+        let seen = Seen::default();
+        std::thread::scope(|s| {
+            let first = s.spawn(|| {
+                let hold = |e| {
+                    if matches!(e, Event::Phase { phase: Phase::Unpack }) {
+                        started.lock().unwrap().send(()).unwrap();
+                        // Until `go_on` is dropped, which a failed check below does too.
+                        let _ = waits.lock().unwrap().recv();
+                    }
+                };
+                prepare_local(&cache, &file, &hold, &Cancel::new()).unwrap()
+            });
+            unpacking.recv().unwrap();
+
+            // One that is stopped while it waits touches nothing.
+            let cancel = Cancel::new();
+            let stop = cancel.clone();
+            let said = Mutex::new(Vec::new());
+            let stopping = |e| {
+                if let Event::Log { line } = e {
+                    if line.contains("waiting for it") {
+                        stop.cancel();
+                    }
+                    said.lock().unwrap().push(line);
+                }
+            };
+            let error = prepare_local(&cache, &file, &stopping, &cancel).unwrap_err();
+            assert!(crate::event::was_cancelled(&error), "{error:#}");
+            assert_eq!(said.lock().unwrap().len(), 1, "{said:?}");
+
+            // One that waits it out finds the image ready.
+            let second = s.spawn(|| prepare_local(&cache, &file, &seen.sink(), &Cancel::new()).unwrap());
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!second.is_finished());
+            drop(go_on);
+            let (first, second) = (first.join().unwrap(), second.join().unwrap());
+            assert_eq!(seen.phases(), [Phase::Check, Phase::Check]);
+            assert_eq!(first.raw, second.raw);
+            assert_eq!(fs::read(&second.raw).unwrap(), disk);
+        });
+        assert_eq!(files(&cache), pair(&packed));
+    }
+
+    #[test]
+    fn only_the_current_images_stay_in_the_cache() {
+        let t = tempfile::tempdir().unwrap();
+        let cache = t.path().join("cache");
+        fs::create_dir(&cache).unwrap();
+        // What version 1.4.1 and those before it left, and a run that was ended in the middle.
+        for name in [
+            "00112233aabbccdd.img",
+            "00112233aabbccdd.img.ok",
+            "ffffffffffffffff.img.ok",
+            "00112233aabbccee.img.part",
+            "2026-10-06-raspios-trixie-arm64-lite.img.xz",
+            "fiber-platform-1.1.2-image-arm64.img.xz",
+            "fiber-platform-9.0.0-image-arm64.img.xz.part",
+        ] {
+            fs::write(cache.join(name), "old").unwrap();
+        }
+        // Not ours, whatever they are doing there.
+        let others =
+            ["holiday.img", "my.img.xz", "notes.txt", "00112233AABBCCEE.img", "fiber-platform-x-image-arm64.img.xz"];
+        for name in others {
+            fs::write(cache.join(name), "mine").unwrap();
+        }
+        let ours = |cache: &Path| -> Vec<String> {
+            files(cache).into_iter().filter(|n| !others.contains(&n.as_str())).collect()
+        };
+
+        let (_, first) = another(1);
+        let server = serve(first.clone(), vec![]);
+        let image = image_at(&server.url, &first);
+        let seen = Seen::default();
+        prepare_official(&cache, &image, &seen.sink(), &Cancel::new()).unwrap();
+        assert_eq!(ours(&cache), pair(&first));
+        assert_eq!(files(&cache).len(), others.len() + 2);
+        let events = seen.0.lock().unwrap();
+        let removed =
+            events.iter().filter(|e| matches!(e, Event::Log { line } if line.starts_with("Removed "))).count();
+        assert_eq!(removed, 6, "{events:?}");
+
+        // The user picks an image, then another: the last one stays, and the known one.
+        let pick = |packed: &[u8], known: &OsImage| {
+            let file = t.path().join("picked.img.xz");
+            fs::write(&file, packed).unwrap();
+            prepare_picked(&cache, &file, known, &|_| {}, &Cancel::new()).unwrap();
+        };
+        let ((_, second), (_, third)) = (another(2), another(3));
+        pick(&second, &image);
+        assert_eq!(ours(&cache), sorted([pair(&first), pair(&second)]));
+        pick(&third, &image);
+        assert_eq!(ours(&cache), sorted([pair(&first), pair(&third)]));
+
+        // A newer FIBER Setup replaces the known image and leaves the picked one.
+        let (_, fourth) = another(4);
+        let server = serve(fourth.clone(), vec![]);
+        let newer = OsImage { file_name: "fiber-platform-9.1.0-image-arm64.img.xz", ..image_at(&server.url, &fourth) };
+        prepare_official(&cache, &newer, &|_| {}, &Cancel::new()).unwrap();
+        assert_eq!(ours(&cache), sorted([pair(&third), pair(&fourth)]));
+
+        // One the user picked that a later version knows by itself is its own from then on.
+        let known_now =
+            OsImage { file_name: "fiber-platform-9.2.0-image-arm64.img.xz", ..image_at(&server.url, &third) };
+        prepare_official(&cache, &known_now, &|_| {}, &Cancel::new()).unwrap();
+        assert_eq!(ours(&cache), pair(&third));
+        assert!(!read_marker(&cache, known_now.sha256).unwrap().picked);
+    }
+
+    #[test]
+    fn an_image_in_use_and_the_picked_file_stay() {
+        let t = tempfile::tempdir().unwrap();
+        let ((_, first), (_, second)) = (another(1), another(2));
+        let server = serve(first.clone(), vec![]);
+        let known = image_at(&server.url, &first);
+        // An older release's file, picked right out of the cache.
+        let older = t.path().join("fiber-platform-1.1.2-image-arm64.img.xz");
+        fs::write(&older, &second).unwrap();
+        let writing = prepare_picked(t.path(), &older, &known, &|_| {}, &Cancel::new()).unwrap();
+        assert!(older.exists());
+
+        // Someone writes from it while another image is picked: it goes once they are done.
+        let (_, third) = another(3);
+        let file = t.path().join("picked.img.xz");
+        fs::write(&file, &third).unwrap();
+        let prepare = || prepare_picked(t.path(), &file, &known, &|_| {}, &Cancel::new()).unwrap();
+        prepare();
+        assert!(writing.raw.exists() && read_marker(t.path(), &writing.source_sha256).is_some());
+        assert!(!older.exists());
+        let raw = writing.raw.clone();
+        drop(writing);
+        prepare();
+        assert!(!raw.exists());
+    }
+
+    #[test]
+    fn a_full_disk_is_told_before_the_download() {
+        let (_, packed) = another(1);
+        let server = serve(packed.clone(), vec![]);
+        let image = OsImage { unpacked_size: 1 << 60, ..image_at(&server.url, &packed) };
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("fiber-platform-1.1.2-image-arm64.img.xz"), "old").unwrap();
+        let error = prepare_official(t.path(), &image, &|_| {}, &Cancel::new()).unwrap_err().to_string();
+        assert!(error.contains("not enough space on the disk: the image needs 1152921504.7 GB in"), "{error}");
+        assert!(server.asked.lock().unwrap().is_empty());
+        // What was no longer needed went first.
+        assert!(files(t.path()).is_empty());
+
+        assert_eq!(gigabytes(4_259_087_908, true), "4.3 GB");
+        assert_eq!(gigabytes(4_259_087_908, false), "4.2 GB");
+        assert_eq!(gigabytes(0, false), "0.0 GB");
+    }
+
+    #[test]
+    fn the_unpacked_size_comes_from_the_packed_file() {
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("a.xz");
+        let size = |data: &[u8]| {
+            fs::write(&file, data).unwrap();
+            unpacked_size(&file)
+        };
+        let packed = crate::testimg::xz(&bytes(1_234_567));
+        assert_eq!(size(&packed), Some(1_234_567));
+        // Two streams, a cut one and other files: not known, and nothing breaks.
+        assert_eq!(size(&[packed.clone(), packed.clone()].concat()), None);
+        assert_eq!(size(&packed[..packed.len() / 2]), None);
+        assert_eq!(size(&bytes(4096)), None);
+        assert_eq!(size(b"YZ"), None);
+        assert_eq!(size(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 4, b'Y', b'Z']), None);
+        assert_eq!(unpacked_size(&t.path().join("none.xz")), None);
     }
 }

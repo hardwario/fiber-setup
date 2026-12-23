@@ -495,6 +495,7 @@ mod tests {
             source_sha256: String::new(),
             official: false,
             name: "test".into(),
+            in_use: None,
         }
     }
 

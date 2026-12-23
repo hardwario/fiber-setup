@@ -33,8 +33,15 @@ export interface Api {
   accessInstall(): Promise<AccessStatus>;
   usbBoards(): Promise<UsbBoard[]>;
   /** Writes the FIBERs of `devices`, all at once (`together`) or one after another. `prompt`: the
-   * app's sentence for macOS's password dialog, in the user's language. */
-  flashStart(settings: Settings, devices: FlashDevice[], together: boolean, prompt: string): Promise<void>;
+   * app's sentence for macOS's password dialog, `closing`: its question when it is to be closed
+   * meanwhile, both in the user's language. */
+  flashStart(
+    settings: Settings,
+    devices: FlashDevice[],
+    together: boolean,
+    prompt: string,
+    closing: { title: string; text: string; stop: string; keep: string },
+  ): Promise<void>;
   cancel(): Promise<void>;
   /** Looks for `<hostname>.local`; with `progress` also asks it for its two Avahi records. */
   findDevice(hostname: string, progress: boolean): Promise<Found | null>;
@@ -82,7 +89,8 @@ async function tauriApi(): Promise<Api> {
     accessStatus: () => invoke("access_status"),
     accessInstall: () => invoke("access_install"),
     usbBoards: () => invoke("usb_boards"),
-    flashStart: (settings, devices, together, prompt) => invoke("flash_start", { settings, devices, together, prompt }),
+    flashStart: (settings, devices, together, prompt, closing) =>
+      invoke("flash_start", { settings, devices, together, prompt, closing }),
     cancel: () => invoke("cancel"),
     findDevice: (hostname, progress) => invoke("find_device", { hostname, progress }),
     openLink: (url) => invoke("open_link", { url }),
@@ -193,6 +201,7 @@ function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (tex
     url: "https://github.com/hardwario/fiber-platform/releases/",
     sha256: "8ac27b66f50bde3f1153dcc3a5cd6ca0ac4d2fc6bb868cf03afe13fec5854c20",
     size: 660_375_076,
+    unpacked_size: 3598712832,
     file_name: "fiber-platform-1.2.1-image-arm64.img.xz",
   };
   const prepared: Prepared = {
