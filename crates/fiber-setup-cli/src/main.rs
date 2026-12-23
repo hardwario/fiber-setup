@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use fiber_setup_core::firstboot::{Settings, Wifi};
 use fiber_setup_core::platform::{self, MiniPcie};
-use fiber_setup_core::{Cancel, Event, access, catalog, check, disk, flash, image, mbr, rpiboot, usb};
+use fiber_setup_core::{Cancel, Event, access, awake, catalog, check, disk, flash, image, mbr, rpiboot, usb};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -136,6 +136,7 @@ fn run() -> Result<()> {
     let cancel = Cancel::new();
     match cli.cmd {
         Cmd::Image { file } => {
+            let _awake = awake::stay_awake();
             let p = prepared(file.as_deref(), &cancel)?;
             println!("{}", serde_json::to_string_pretty(&p)?);
         }
@@ -257,6 +258,7 @@ fn flash_cmd(a: FlashArgs, cancel: &Cancel) -> Result<()> {
         },
     };
     settings.validate()?;
+    let _awake = awake::stay_awake();
     let image = prepared(a.file.as_deref(), cancel)?;
     let report = if let Some(out) = a.to_file {
         flash::run_to_file(&image, &settings, &out, &print_event, cancel)?

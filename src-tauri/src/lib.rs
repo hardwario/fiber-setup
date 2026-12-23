@@ -3,13 +3,14 @@
 
 use fiber_setup_core::firstboot::Settings;
 use fiber_setup_core::image::Prepared;
-use fiber_setup_core::{Cancel, Event, access, catalog, check, flash, image, rpiboot, usb};
-use serde::Serialize;
+use fiber_setup_core::{Cancel, Event, access, awake, catalog, check, flash, image, rpiboot, usb};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 mod update;
 
@@ -18,6 +19,19 @@ struct AppState {
     cancel: Cancel,
     prepared: Mutex<Option<Prepared>>,
     busy: AtomicBool,
+    /// While FIBERs are written: the question to ask before the app is closed.
+    closing: Mutex<Option<Closing>>,
+    /// The question is on the screen.
+    asking: AtomicBool,
+}
+
+/// What to ask when the app is to be closed during a write, in the user's language.
+#[derive(Deserialize, Clone)]
+struct Closing {
+    title: String,
+    text: String,
+    stop: String,
+    keep: String,
 }
 
 impl AppState {
@@ -32,6 +46,14 @@ impl AppState {
 
     fn prepared(&self) -> Option<Prepared> {
         self.prepared.lock().ok().and_then(|p| p.clone())
+    }
+
+    fn set_closing(&self, question: Option<Closing>) {
+        *self.closing.lock().unwrap_or_else(PoisonError::into_inner) = question;
+    }
+
+    fn closing(&self) -> Option<Closing> {
+        self.closing.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
 
@@ -233,6 +255,7 @@ fn image_prepare(app: AppHandle, state: State<'_, AppState>, file: Option<String
         *slot = None;
     }
     std::thread::spawn(move || {
+        let _awake = awake::stay_awake();
         let state = app.state::<AppState>();
         let emit = |e: Event| {
             let _ = app.emit("image-event", e);
@@ -296,8 +319,8 @@ struct Happened {
 
 /// Writes the FIBERs on the USB ports of `devices` on a thread, all at once (`together`) or one
 /// after another. For each: `flash-event` while it works and `flash-done` when it is through;
-/// `flash-finished` when all are. `prompt` is the app's sentence for macOS's password dialog, in
-/// the user's language.
+/// `flash-finished` when all are. `prompt` is the app's sentence for macOS's password dialog and
+/// `closing` its question for closing the app meanwhile, in the user's language.
 #[tauri::command]
 fn flash_start(
     app: AppHandle,
@@ -306,6 +329,7 @@ fn flash_start(
     devices: Vec<flash::Device>,
     together: bool,
     prompt: String,
+    closing: Closing,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     fiber_setup_core::macos::set_password_prompt(&prompt);
@@ -321,7 +345,9 @@ fn flash_start(
     let image = state.prepared().ok_or("the image is not ready yet")?;
     let tools = tools(&app).ok_or("the files that start a FIBER over USB are missing from this installation")?;
     state.start()?;
+    state.set_closing(Some(closing));
     std::thread::spawn(move || {
+        let _awake = awake::stay_awake();
         let state = app.state::<AppState>();
         let order = if together { flash::Order::Together } else { flash::Order::OneByOne };
         let events = |port: &str, event: Event| {
@@ -331,6 +357,7 @@ fn flash_start(
             let _ = app.emit("flash-done", OnPort { port: port.to_string(), what: done(r) });
         };
         flash::run_many(&tools, &image, &settings, &devices, order, &events, &finished, &state.cancel);
+        state.set_closing(None);
         state.busy.store(false, Ordering::SeqCst);
         let _ = app.emit("flash-finished", ());
     });
@@ -340,6 +367,83 @@ fn flash_start(
 #[tauri::command]
 fn cancel(state: State<'_, AppState>) {
     state.cancel.cancel();
+}
+
+/// How long a write that is stopped gets to finish what it is doing before the app ends.
+const STOPPING: Duration = Duration::from_secs(5);
+
+/// Whether the app may be closed now. During a write it asks the user first, and closes itself if
+/// they say so: a FIBER whose write is not finished does not start.
+fn may_close(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let Some(question) = state.closing() else { return true };
+    if state.asking.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let mut dialog = app
+        .dialog()
+        .message(question.text)
+        .title(question.title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(close_buttons(question.stop.clone(), question.keep));
+    if let Some(w) = app.get_webview_window("main") {
+        dialog = dialog.parent(&w);
+    }
+    let app = app.clone();
+    // Answers on a thread of its own.
+    dialog.show_with_result(move |answer| {
+        let state = app.state::<AppState>();
+        state.asking.store(false, Ordering::SeqCst);
+        if answer != MessageDialogResult::Custom(question.stop) {
+            return;
+        }
+        state.cancel.cancel();
+        let until = Instant::now() + STOPPING;
+        while state.busy.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        app.exit(0);
+    });
+    false
+}
+
+/// The safe answer is the one an absent-minded key gives: on macOS Return presses the first
+/// button; elsewhere Esc and the dialog's own close button count as the second.
+fn close_buttons(stop: String, keep: String) -> MessageDialogButtons {
+    if cfg!(target_os = "macos") {
+        MessageDialogButtons::OkCancelCustom(keep, stop)
+    } else {
+        MessageDialogButtons::OkCancelCustom(stop, keep)
+    }
+}
+
+/// The menu Tauri gives an app on macOS, with a Quit (Cmd+Q) that asks as the close button does:
+/// the system's own ends the app at once, and nothing hears of it before.
+#[cfg(target_os = "macos")]
+fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem};
+    let menu = Menu::default(app)?;
+    if let Some(first) = menu.items()?.first().and_then(|m| m.as_submenu().cloned())
+        && let Some(last) = first.items()?.len().checked_sub(1)
+    {
+        first.remove_at(last)?;
+        let name = format!("Quit {}", app.package_info().name);
+        first.append(&MenuItem::with_id(app, QUIT, name, true, Some("Cmd+Q"))?)?;
+    }
+    Ok(menu)
+}
+
+#[cfg(target_os = "macos")]
+const QUIT: &str = "quit";
+
+/// The app was started again while it runs: its window comes forward instead of a second one,
+/// which would work with the same FIBERs and the same image.
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
 }
 
 #[tauri::command]
@@ -445,7 +549,28 @@ fn size_window(app: &tauri::App) {
 }
 
 pub fn run() {
-    let result = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // The first plugin, so that a second copy ends before it does anything. The simulated FIBER
+    // shares nothing and may run beside the app.
+    if !demo() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _dir| show_window(app)));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(menu).on_menu_event(|app, event| {
+            if event.id() == QUIT && may_close(app) {
+                app.exit(0);
+            }
+        });
+    }
+    let result = builder
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && !may_close(window.app_handle())
+            {
+                api.prevent_close();
+            }
+        })
         .setup(|app| {
             size_window(app);
             update::start(app.handle(), app.state::<update::Updates>().inner().clone(), demo());

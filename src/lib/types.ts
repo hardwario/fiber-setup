@@ -9,6 +9,7 @@ export interface OsImage {
   url: string;
   sha256: string;
   size: number;
+  unpacked_size: number;
   file_name: string;
 }
 

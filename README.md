@@ -266,7 +266,10 @@ fetches to start a FIBER over USB: point `FIBER_SETUP_USBBOOT` at their folder (
 1. **The image.** The FIBER platform's ready-made image of the release this FIBER Setup names: Raspberry
    Pi OS Lite (64-bit) with the release and every component in it, none turned on, checked against the
    SHA-256 the release publishes. It is downloaded once into the cache folder (`~/.cache/fiber-setup`, on
-   Windows `%LOCALAPPDATA%\fiber-setup`).
+   Windows `%LOCALAPPDATA%\fiber-setup`) and unpacked there, which takes 4.3 GB of free space for a while
+   and 3.6 GB from then on. Each time it is used again, it is first compared with the checksum it had when
+   it was unpacked. The folder keeps this image and the last `.img.xz` you picked yourself; the images of
+   earlier versions are removed once the new one is ready.
 2. **The settings** go into the image's FAT boot partition before it is written: cloud-init's `user-data`,
    `network-config` and `meta-data`, and the kernel command line, the same files Raspberry Pi Imager
    writes. With components of the FIBER platform ticked, two more files go there: the choice
@@ -284,7 +287,8 @@ fetches to start a FIBER over USB: point `FIBER_SETUP_USBBOOT` at their folder (
    ([`rpiboot.rs`](crates/fiber-setup-core/src/rpiboot.rs): no separate program, no libusb), and the eMMC
    appears as a disk.
 4. **Write and check.** The image is written, its partition table last, then read back from the eMMC and
-   compared byte for byte. On the FIBER platform's image the root partition already fills the eMMC in
+   compared byte for byte. Meanwhile the computer does not fall asleep by itself, and the app asks before it
+   closes. On the FIBER platform's image the root partition already fills the eMMC in
    that table ([`mbr.rs`](crates/fiber-setup-core/src/mbr.rs)), so the first start only grows the file
    system. Left to Raspberry Pi OS, the first start grows the partition and gives the disk a new ID, and a
    FIBER reset in those seconds looks for a disk that is not there and does not start again.

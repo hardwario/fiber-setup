@@ -250,6 +250,12 @@ export const en = {
     keep: "Keep the cable connected until it is done.",
     macPassword: "macOS asks for your password or Touch ID before it lets this app write the FIBER's memory.",
     macPrompt: "FIBER Setup needs to write the FIBER's memory.",
+    closing: {
+      title: "FIBER Setup is still writing",
+      text: "If you close it now, the write stops. A FIBER that is not finished does not start and has to be written again.",
+      stop: "Stop and close",
+      keep: "Keep writing",
+    },
     doneTitle: "Written and checked",
     doneText: "{size} written to the FIBER and read back without errors in {time}.",
     serial: "CM4 serial number: {serial}",

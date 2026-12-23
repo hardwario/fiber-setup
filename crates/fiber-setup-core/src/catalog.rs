@@ -13,6 +13,9 @@ pub struct OsImage {
     pub sha256: &'static str,
     /// Size of the compressed file in bytes.
     pub size: u64,
+    /// Size of the unpacked image in bytes (`xz --robot --list`), to tell before the download
+    /// whether both fit on the disk.
+    pub unpacked_size: u64,
     pub file_name: &'static str,
 }
 
@@ -20,7 +23,7 @@ pub struct OsImage {
 /// Raspberry Pi OS Lite (64-bit) of 2026-12-05 with the release and every component already in
 /// it, none turned on. FIBER Setup always writes it, whatever is ticked (the platform's D28), so a
 /// first start needs no internet; with nothing ticked the FIBER starts with nothing turned on.
-/// The sha256 and size are those of the published release (its `SHA256SUMS`; 3.60 GB unpacked).
+/// The sha256 and size are those of the published release (its `SHA256SUMS`).
 pub const FIBER_IMAGE: OsImage = OsImage {
     id: "fiber-platform-1.2.1-image-arm64",
     name: "FIBER platform 1.2.1",
@@ -28,6 +31,7 @@ pub const FIBER_IMAGE: OsImage = OsImage {
     url: "https://github.com/hardwario/fiber-platform/releases/download/v1.2.1/fiber-platform-1.2.1-image-arm64.img.xz",
     sha256: "8ac27b66f50bde3f1153dcc3a5cd6ca0ac4d2fc6bb868cf03afe13fec5854c20",
     size: 660_375_076,
+    unpacked_size: 3_598_712_832,
     file_name: "fiber-platform-1.2.1-image-arm64.img.xz",
 };
 
@@ -75,6 +79,7 @@ mod tests {
         assert_eq!(FIBER_IMAGE.name, format!("FIBER platform {v}"));
         assert_eq!(FIBER_IMAGE.sha256.len(), 64);
         assert!(FIBER_IMAGE.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-        const { assert!(FIBER_IMAGE.size > 0) };
+        const { assert!(FIBER_IMAGE.size > 0 && FIBER_IMAGE.unpacked_size > FIBER_IMAGE.size) };
+        assert!(FIBER_IMAGE.unpacked_size.is_multiple_of(crate::mbr::SECTOR));
     }
 }

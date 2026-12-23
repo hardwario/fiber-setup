@@ -250,6 +250,12 @@ export const pl: Messages = {
     keep: "Nie odłączaj kabla, dopóki zapis się nie skończy.",
     macPassword: "macOS zapyta o Twoje hasło lub Touch ID, zanim pozwoli tej aplikacji zapisać pamięć FIBER.",
     macPrompt: "FIBER Setup musi zapisać pamięć FIBER.",
+    closing: {
+      title: "FIBER Setup nadal zapisuje",
+      text: "Jeśli teraz zamkniesz aplikację, zapis zostanie przerwany. Nieukończony FIBER nie uruchomi się i trzeba będzie zapisać go ponownie.",
+      stop: "Przerwij i zamknij",
+      keep: "Kontynuuj zapis",
+    },
     doneTitle: "Zapisano i sprawdzono",
     doneText: "Zapisano {size} na FIBER i odczytano bez błędów w {time}.",
     serial: "Numer seryjny CM4: {serial}",

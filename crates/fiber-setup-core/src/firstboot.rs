@@ -26,8 +26,13 @@ const OLD_FILES: [&str; 1] = ["fiber-cm4-setup.sh"];
 /// Where cloud-init leaves a copy of the script's log for reading over USB (jumper on BOOT).
 pub const SETUP_LOG_NAME: &str = "fiber-setup.log";
 
-/// Accounts Raspberry Pi OS already has; cloud-init cannot create the login user under one of them.
-const SYSTEM_USERS: [&str; 22] = [
+/// Accounts the image already has: those of Raspberry Pi OS, then those of the FIBER platform's
+/// services. The login cannot have the name of one of them: Raspberry Pi OS makes the login by
+/// renaming its `pi`, and with a name that is taken it moves that account's own folder
+/// (`/etc/chirpstack`, `/var/lib/mosquitto`) into `/home` instead, so the service does not start.
+/// `pi` itself is free. The window has the same list (`wizard.svelte.ts`, a test compares them);
+/// `scripts/check-image.mjs` checks it against an image.
+const SYSTEM_USERS: [&str; 31] = [
     "root",
     "daemon",
     "bin",
@@ -50,6 +55,15 @@ const SYSTEM_USERS: [&str; 22] = [
     "avahi",
     "polkitd",
     "systemd-network",
+    "systemd-timesync",
+    "dhcpcd",
+    "dnsmasq",
+    "mosquitto",
+    "fiber-agent",
+    "nodered",
+    "chirpstack",
+    "gatewaybridge",
+    "redis",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -401,10 +415,15 @@ pub(crate) mod tests {
         let mut s = sample();
         s.ssh_key = Some("not a key".into());
         assert!(s.validate().is_err());
-        for name in ["root", "www-data", "_x", "1abc"] {
+        for name in ["root", "www-data", "chirpstack", "fiber-agent", "nodered", "_x", "1abc"] {
             let mut s = sample();
             s.username = name.into();
             assert!(s.validate().is_err(), "{name}");
+        }
+        for name in ["pi", "fiber", "operator", "node-red"] {
+            let mut s = sample();
+            s.username = name.into();
+            assert!(s.validate().is_ok(), "{name}");
         }
     }
 

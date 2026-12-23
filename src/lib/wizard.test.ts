@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import firstboot from "../../crates/fiber-setup-core/src/firstboot.rs?raw";
 import type { Api } from "./api";
 import type { Done, FlashDevice, FlashReport, UsbBoard } from "./types";
 
@@ -17,7 +18,7 @@ vi.mock("./api", () => {
     appInfo: async () => ({
       version: "0.0.0",
       os: "linux",
-      image: { id: "", name: "", version: "", url: "", sha256: "", size: 0, file_name: "" },
+      image: { id: "", name: "", version: "", url: "", sha256: "", size: 0, unpacked_size: 0, file_name: "" },
       platform: null,
       tools_found: true,
       defaults: {
@@ -49,7 +50,7 @@ vi.mock("./api", () => {
 // The page the theme is set on; these tests run without a browser.
 vi.stubGlobal("document", { documentElement: { dataset: {} } });
 
-const { Wizard } = await import("./wizard.svelte");
+const { SYSTEM_USERS, Wizard } = await import("./wizard.svelte");
 type Wizard = InstanceType<typeof Wizard>;
 
 /** CM4 serial numbers as the gadget gives them; the boot ROM gives their last 8 characters. */
@@ -329,5 +330,21 @@ describe("another FIBER on the USB port of a written one", () => {
     w.another();
     expect(w.done).toEqual([]);
     expect(w.toWrite).toEqual(["1-1"]);
+  });
+});
+
+describe("the login name", () => {
+  it("is none of the image's own accounts, the same ones as in the core", async () => {
+    const list = firstboot.match(/const SYSTEM_USERS: \[&str; \d+\] = \[([^\]]*)\]/)?.[1] ?? "";
+    expect(SYSTEM_USERS).toEqual([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+    const w = await start("fiber", []);
+    for (const name of ["chirpstack", "mosquitto", "redis", "root"]) {
+      w.form.username = name;
+      expect(w.errors.username, name).toBe("user");
+    }
+    for (const name of ["pi", "fiber", "operator"]) {
+      w.form.username = name;
+      expect(w.errors.username, name).toBeUndefined();
+    }
   });
 });
