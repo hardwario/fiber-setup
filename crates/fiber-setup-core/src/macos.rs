@@ -229,22 +229,9 @@ fn is_cm4_unit(vendor: &str, model: &str) -> bool {
     v.starts_with("mmcblk") || (v.starts_with("rpi-msd") && model.starts_with("0001"))
 }
 
-/// The disks behind USB devices, as [`crate::disk::list`] gives them. A batch has every FIBER
-/// of it asking twice a second while its memory comes up, and the registry takes a fifth of a
-/// second each time: an answer that young serves them all. (The checks before a disk is opened
-/// read the registry themselves.)
+/// The disks behind USB devices, as [`crate::disk::list`] gives them.
 pub fn disks() -> Result<Vec<BlockDevice>> {
-    static LAST: Mutex<Option<(Instant, Vec<BlockDevice>)>> = Mutex::new(None);
-    const YOUNG: Duration = Duration::from_millis(300);
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((at, disks)) = last.as_ref()
-        && at.elapsed() < YOUNG
-    {
-        return Ok(disks.clone());
-    }
-    let disks = disks_of(&usb_devices()?);
-    *last = Some((Instant::now(), disks.clone()));
-    Ok(disks)
+    Ok(disks_of(&usb_devices()?))
 }
 
 pub fn disks_of(devices: &[UsbDevice]) -> Vec<BlockDevice> {

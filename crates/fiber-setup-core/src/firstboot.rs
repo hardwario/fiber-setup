@@ -17,6 +17,7 @@ use crate::platform::{self, MiniPcie, SEED_NAME};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read, Write};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The first-start script, built into the app, before the release is written into it.
 const INSTALL_SCRIPT: &str = include_str!("../../../image/fiber-install.sh");
@@ -69,7 +70,8 @@ const SYSTEM_USERS: [&str; 31] = [
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Wifi {
     pub ssid: String,
-    /// Empty for an open network.
+    /// Empty for an open network. Written as it is into `network-config` on the boot partition: the
+    /// FIBER needs it each time it joins the network.
     pub password: String,
     #[serde(default)]
     pub hidden: bool,
@@ -79,7 +81,9 @@ pub struct Wifi {
 pub struct Settings {
     pub hostname: String,
     pub username: String,
-    /// Hashed here (SHA-512 crypt); the plain text is never written anywhere.
+    /// The FIBER's own login gets it hashed (SHA-512 crypt). With components of the FIBER platform
+    /// it is on the boot partition in plain text too, for their logins ([`platform::seed`]), until
+    /// the installer has read it on the first start and removed it.
     pub password: String,
     #[serde(default)]
     pub ssh_key: Option<String>,
@@ -192,7 +196,7 @@ pub(crate) fn q(s: &str) -> String {
 pub fn new_instance_id() -> String {
     let mut bytes = [0u8; 4];
     let _ = getrandom::fill(&mut bytes);
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     format!("fiber-setup-{secs}-{}", hex::encode(bytes))
 }
 
@@ -321,6 +325,44 @@ pub fn patch_cmdline(old: &str, tail: &str, root_grown: bool) -> String {
     format!("{} {}\n", kept.join(" "), tail)
 }
 
+/// Dates the files on the boot partition by this computer's clock, in UTC. (By itself `fatfs` would
+/// date them 1980, or take the time from a crate that nobody maintains any more.)
+#[derive(Debug)]
+struct Clock;
+
+impl fatfs::TimeProvider for Clock {
+    fn get_current_date(&self) -> fatfs::Date {
+        self.get_current_date_time().date
+    }
+
+    fn get_current_date_time(&self) -> fatfs::DateTime {
+        fat_time(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default())
+    }
+}
+
+/// A time since 1970 as FAT has it, which knows the years from 1980 to 2107.
+fn fat_time(since_1970: Duration) -> fatfs::DateTime {
+    let secs = since_1970.as_secs().clamp(315_532_800, 4_354_819_199);
+    // The day in the Gregorian calendar, counted in years that begin in March: the leap day is then
+    // the last of its year.
+    let day = secs / 86_400 + 719_468;
+    let (era, day) = (day / 146_097, day % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let (year, month) = if month < 10 { (year, month + 3) } else { (year + 1, month - 9) };
+    fatfs::DateTime {
+        date: fatfs::Date { year: (era * 400 + year) as u16, month: month as u16, day: day as u16 },
+        time: fatfs::Time {
+            hour: (secs / 3600 % 24) as u16,
+            min: (secs / 60 % 60) as u16,
+            sec: (secs % 60) as u16,
+            millis: 0,
+        },
+    }
+}
+
 fn write_file<T: fatfs::ReadWriteSeek>(root: &fatfs::Dir<'_, T>, name: &str, data: &[u8]) -> Result<()> {
     let mut f = root.create_file(name).with_context(|| format!("creating {name} on the boot partition"))?;
     f.truncate()?;
@@ -337,7 +379,7 @@ pub fn personalise(boot: Vec<u8>, s: &Settings, root_grown: bool) -> Result<(Vec
     let files = render(s, &instance_id, &hash_password(&s.password)?);
     let mut cursor = Cursor::new(boot);
     {
-        let fs = fatfs::FileSystem::new(&mut cursor, fatfs::FsOptions::new())
+        let fs = fatfs::FileSystem::new(&mut cursor, fatfs::FsOptions::new().time_provider(&Clock))
             .context("opening the image's boot partition (FAT)")?;
         {
             let root = fs.root_dir();
@@ -371,6 +413,26 @@ pub fn personalise(boot: Vec<u8>, s: &Settings, root_grown: bool) -> Result<(Vec
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn dates_files_as_fat_has_them() {
+        let at = |secs: u64| {
+            let fatfs::DateTime { date: d, time: t } = fat_time(Duration::from_secs(secs));
+            (d.year, d.month, d.day, t.hour, t.min, t.sec)
+        };
+        // `date -u -r <seconds>` on another computer: a leap day, the days around it and around a
+        // new year, and a century that has one.
+        assert_eq!(at(1_798_102_861), (2026, 12, 24, 9, 1, 1));
+        assert_eq!(at(1_709_164_799), (2024, 2, 28, 23, 59, 59));
+        assert_eq!(at(1_709_164_800), (2024, 2, 29, 0, 0, 0));
+        assert_eq!(at(1_709_251_200), (2024, 3, 1, 0, 0, 0));
+        assert_eq!(at(1_767_225_599), (2025, 12, 31, 23, 59, 59));
+        assert_eq!(at(1_767_225_600), (2026, 1, 1, 0, 0, 0));
+        assert_eq!(at(951_782_400), (2000, 2, 29, 0, 0, 0));
+        // What FAT cannot say is its first or its last moment.
+        assert_eq!(at(0), (1980, 1, 1, 0, 0, 0));
+        assert_eq!(at(u64::MAX), (2107, 12, 31, 23, 59, 59));
+    }
 
     pub(crate) fn sample() -> Settings {
         Settings {

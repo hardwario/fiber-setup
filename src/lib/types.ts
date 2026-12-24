@@ -10,6 +10,7 @@ export interface OsImage {
   sha256: string;
   size: number;
   unpacked_size: number;
+  unpacked_sha256: string;
   file_name: string;
 }
 

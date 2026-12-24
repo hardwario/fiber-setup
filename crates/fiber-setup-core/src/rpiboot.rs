@@ -254,9 +254,13 @@ pub(crate) struct Pace {
     /// For the board to settle: before it is opened, before the boot ROM is asked how it went,
     /// and after each of the two steps.
     settle: Duration,
+    /// So long out of boot mode, and the board's memory is looked for, again and again after as
+    /// long. Between the two steps it is away for about a second, and a look takes Windows as long.
+    away: Duration,
 }
 
-const PACE: Pace = Pace { look: Duration::from_millis(100), settle: Duration::from_secs(1) };
+const PACE: Pace =
+    Pace { look: Duration::from_millis(100), settle: Duration::from_secs(1), away: Duration::from_secs(2) };
 
 /// The board's messages while it asks for files: a number and a name, 260 bytes.
 const MESSAGE: u16 = 4 + 256;
@@ -411,15 +415,28 @@ fn serve_files(
 }
 
 /// Both steps for the board on `port`, however long that takes: the caller sets the limit.
-fn boot<B: Bus>(bus: &B, files: &Files, port: &str, pace: Pace, note: &dyn Fn(Note), stop: &Cancel) -> Result<()> {
+///
+/// `running` tells whether the board shows its memory. One that was started before may be on its
+/// way there, and does not come back to boot mode by itself: waiting for that would be in vain.
+fn boot<B: Bus>(
+    bus: &B,
+    files: &Files,
+    port: &str,
+    pace: Pace,
+    running: &dyn Fn() -> bool,
+    note: &dyn Fn(Note),
+    stop: &Cancel,
+) -> Result<()> {
     let log = &|line: String| note(Note::Line(line));
     log(format!("Waiting for the FIBER on USB port {port}"));
     let mut waiting_for = String::new();
     let mut denied = 0;
     loop {
+        let mut seen = Instant::now();
         let mut board = loop {
             stop.check()?;
             if bus.present(port) {
+                seen = Instant::now();
                 std::thread::sleep(pace.settle);
                 let why = match bus.open(port) {
                     Ok(board) => break board,
@@ -440,6 +457,12 @@ fn boot<B: Bus>(bus: &B, files: &Files, port: &str, pace: Pace, note: &dyn Fn(No
                     note(Note::NotReady(why.clone()));
                     waiting_for = why;
                 }
+            } else if seen.elapsed() >= pace.away {
+                if running() {
+                    log(format!("The FIBER on USB port {port} was started before; its memory is connected"));
+                    return Ok(());
+                }
+                seen = Instant::now();
             }
             std::thread::sleep(pace.look);
         };
@@ -477,26 +500,30 @@ pub fn waiting(port: &str) -> bool {
     UsbBus.present(port)
 }
 
-/// Boots the board on `port` into the gadget and returns when the board has all its files.
+/// Boots the board on `port` into the gadget and returns when the board has all its files, or when
+/// `running` says that it shows its memory already: started before, it needs no files.
 /// What happens on the way goes to `on_line`, line by line.
 pub fn run(
     tools: &Tools,
     port: &str,
     timeout: Duration,
+    running: impl Fn() -> bool + Send + 'static,
     on_line: &(dyn Fn(String) + Send + Sync),
     cancel: &Cancel,
 ) -> Result<()> {
-    run_on(UsbBus, &tools.gadget, port, timeout, PACE, on_line, cancel)
+    run_on(UsbBus, &tools.gadget, port, timeout, PACE, running, on_line, cancel)
 }
 
 /// The work is done on a thread of its own: a transfer may wait for the board for seconds, and
 /// neither Cancel nor the time limit should wait with it.
+#[allow(clippy::too_many_arguments)]
 fn run_on<B: Bus + Send + 'static>(
     bus: B,
     gadget: &Path,
     port: &str,
     timeout: Duration,
     pace: Pace,
+    running: impl Fn() -> bool + Send + 'static,
     on_line: &(dyn Fn(String) + Send + Sync),
     cancel: &Cancel,
 ) -> Result<()> {
@@ -507,7 +534,7 @@ fn run_on<B: Bus + Send + 'static>(
     let (notes, incoming) = mpsc::channel::<Note>();
     let worker = {
         let (stop, port) = (stop.clone(), port.to_string());
-        std::thread::spawn(move || boot(&bus, &files, &port, pace, &|note| drop(notes.send(note)), &stop))
+        std::thread::spawn(move || boot(&bus, &files, &port, pace, &running, &|note| drop(notes.send(note)), &stop))
     };
     // Why the board could not be opened, when that is what the time went on.
     let mut not_ready: Option<String> = None;
@@ -959,7 +986,7 @@ mod tests {
         dir
     }
 
-    const QUICK: Pace = Pace { look: Duration::from_millis(1), settle: Duration::ZERO };
+    const QUICK: Pace = Pace { look: Duration::from_millis(1), settle: Duration::ZERO, away: Duration::ZERO };
 
     /// Runs the whole of it against the board and gives back what happened and what was said.
     fn start(
@@ -968,10 +995,22 @@ mod tests {
         timeout: Duration,
         cancel: &Cancel,
     ) -> (Result<()>, Vec<String>, Arc<Mutex<Sim>>) {
+        start_unless(sim, gadget, timeout, QUICK, || false, cancel)
+    }
+
+    /// The same with a memory that `running` says is there, or not.
+    fn start_unless(
+        sim: Sim,
+        gadget: &Path,
+        timeout: Duration,
+        pace: Pace,
+        running: impl Fn() -> bool + Send + 'static,
+        cancel: &Cancel,
+    ) -> (Result<()>, Vec<String>, Arc<Mutex<Sim>>) {
         let sim = Arc::new(Mutex::new(sim));
         let lines = Mutex::new(Vec::new());
-        let result =
-            run_on(SimBus(sim.clone()), gadget, "1-1", timeout, QUICK, &|l| lines.lock().unwrap().push(l), cancel);
+        let on_line = |l| lines.lock().unwrap().push(l);
+        let result = run_on(SimBus(sim.clone()), gadget, "1-1", timeout, pace, running, &on_line, cancel);
         (result, lines.into_inner().unwrap(), sim)
     }
 
@@ -1086,6 +1125,42 @@ mod tests {
                 "Second stage boot server done",
             ]
         );
+    }
+
+    /// Cancel while the memory was waited for, then Write again: the board is past its boot ROM and
+    /// does not come back to it. Its memory shows a little later, and that is the end of the wait.
+    #[test]
+    fn a_board_that_was_started_before_is_waited_for_by_its_memory() {
+        let mut sim = Sim::new(vec![]);
+        sim.stage = Stage::Gadget;
+        let dir = gadget();
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let running = move || looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 3;
+        let (result, lines, sim) =
+            start_unless(sim, dir.path(), Duration::from_secs(20), QUICK, running, &Cancel::new());
+        result.unwrap();
+        assert_eq!(
+            lines,
+            [
+                "Waiting for the FIBER on USB port 1-1",
+                "The FIBER on USB port 1-1 was started before; its memory is connected",
+            ]
+        );
+        assert_eq!(sim.lock().unwrap().opens, 0);
+    }
+
+    /// A board in boot mode is started whatever a look for its memory would say, and a board that
+    /// is away for a moment, as between the two steps, is not a reason for one.
+    #[test]
+    fn the_memory_is_not_looked_for_while_the_board_is_being_started() {
+        let mut sim = Sim::new(vec![Says::Size("boot.img"), Says::Read("boot.img"), Says::Done]);
+        sim.absent = 3;
+        let dir = gadget();
+        let pace = Pace { away: Duration::from_secs(10), ..QUICK };
+        let running = || panic!("looked for the memory");
+        let (result, lines, _) = start_unless(sim, dir.path(), Duration::from_secs(20), pace, running, &Cancel::new());
+        result.unwrap_or_else(|e| panic!("{e:#}\n{lines:#?}"));
+        assert_eq!(lines.last().unwrap(), "Second stage boot server done");
     }
 
     /// What was seen on a desk: a FIBER left in its boot code by a start that broke off. It is

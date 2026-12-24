@@ -39,6 +39,12 @@ pub fn parse(sector: &[u8]) -> Result<Vec<Partition>> {
     Ok(out)
 }
 
+/// Whether a disk that starts with `sector` still has partitions: any entry in its table, also one
+/// that a GPT puts there for the programs that know none.
+pub fn has_entries(sector: &[u8]) -> bool {
+    sector.get(446..510).is_some_and(|table| table.iter().any(|&b| b != 0))
+}
+
 /// The first partition, which must be FAT: Raspberry Pi OS keeps `cmdline.txt` and the
 /// cloud-init seed files there (`/boot/firmware` on the running system).
 pub fn boot_partition(image: &Path) -> Result<Partition> {
@@ -180,6 +186,20 @@ mod tests {
         assert_eq!(p[0].start, 16384 * 512);
         assert_eq!(p[0].size, 1_048_576 * 512);
         assert_eq!(p[1].kind, 0x83);
+    }
+
+    #[test]
+    fn tells_a_disk_with_partitions_from_a_cleared_one() {
+        assert!(has_entries(&platform_image()));
+        let mut gpt = vec![0u8; 512];
+        entry(&mut gpt, 0, 0xEE, 1, 100);
+        assert!(has_entries(&gpt));
+        // Cleared, with the boot code and the disk ID left there or not.
+        assert!(!has_entries(&[0u8; 4096]));
+        let mut cleared = platform_image();
+        cleared[446..510].fill(0);
+        cleared[..440].fill(0xFA);
+        assert!(!has_entries(&cleared));
     }
 
     #[test]

@@ -14,6 +14,8 @@ rust-version = "1.99"
 fiber-setup-core = { path = "crates/fiber-setup-core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+# Without `chrono`, which is no longer maintained: it only dates the files (`Clock` in firstboot.rs).
+fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use fiber_setup_core::firstboot::{Settings, Wifi};
 use fiber_setup_core::platform::{self, MiniPcie};
 use fiber_setup_core::{Cancel, Event, access, awake, catalog, check, disk, flash, image, mbr, rpiboot, usb};
+use std::env::VarError;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -39,7 +40,7 @@ enum Cmd {
         port: Option<String>,
     },
     /// Write the image with the first-boot settings to the FIBER (or, with --to-file, to a file).
-    /// Passwords come from FIBER_SETUP_PASSWORD and FIBER_SETUP_WIFI_PASSWORD.
+    /// Passwords come from FIBER_SETUP_PASSWORD and, with --wifi-ssid, FIBER_SETUP_WIFI_PASSWORD.
     Flash(Box<FlashArgs>),
     /// Show the first-boot files on an image file or a FIBER's eMMC (jumper on BOOT, once it shows as a disk).
     Inspect { path: PathBuf },
@@ -64,8 +65,12 @@ struct FlashArgs {
     /// A public key file to log in with (e.g. ~/.ssh/id_ed25519.pub).
     #[arg(long)]
     ssh_key: Option<PathBuf>,
+    /// The Wi-Fi to join; its password comes from FIBER_SETUP_WIFI_PASSWORD.
     #[arg(long)]
     wifi_ssid: Option<String>,
+    /// The Wi-Fi has no password.
+    #[arg(long, requires = "wifi_ssid")]
+    wifi_open: bool,
     #[arg(long)]
     wifi_hidden: bool,
     /// Wi-Fi country, two letters.
@@ -90,7 +95,7 @@ struct FlashArgs {
     /// The USB port of the FIBER in boot mode (see `devices`); found by itself when there is one.
     #[arg(long)]
     port: Option<String>,
-    /// Write into this file instead of a FIBER.
+    /// Write into this file instead of a FIBER. The file then holds the passwords in plain text.
     #[arg(long)]
     to_file: Option<PathBuf>,
 }
@@ -223,6 +228,33 @@ fn boot_port(port: Option<String>) -> Result<String> {
     }
 }
 
+/// The Wi-Fi password, or none for an open network. One that is missing is an error: a FIBER set up
+/// without it could not join its network, and would join any open one of the same name.
+fn wifi_password(open: bool, var: Result<String, VarError>) -> Result<String> {
+    const VAR: &str = "FIBER_SETUP_WIFI_PASSWORD";
+    let password = match var {
+        Ok(p) => p,
+        Err(VarError::NotPresent) => String::new(),
+        Err(e) => return Err(e).context(VAR),
+    };
+    match (password.is_empty(), open) {
+        (true, false) => bail!("set {VAR} to the Wi-Fi password, or add --wifi-open for a network without one"),
+        (false, true) => bail!("{VAR} is set, but --wifi-open says that the network has no password"),
+        _ => Ok(password),
+    }
+}
+
+/// What a file made with --to-file gives away, if anything.
+fn plain_passwords(s: &Settings) -> Option<&'static str> {
+    // As on a FIBER before its first start; without components the login is there only hashed.
+    match (s.install_fiber(), s.wifi.as_ref().is_some_and(|w| !w.password.is_empty())) {
+        (true, true) => Some("the login password and the Wi-Fi password"),
+        (true, false) => Some("the login password"),
+        (false, true) => Some("the Wi-Fi password"),
+        (false, false) => None,
+    }
+}
+
 fn flash_cmd(a: FlashArgs, cancel: &Cancel) -> Result<()> {
     let password = std::env::var("FIBER_SETUP_PASSWORD").context("set FIBER_SETUP_PASSWORD to the login password")?;
     let ssh_key = match &a.ssh_key {
@@ -231,11 +263,14 @@ fn flash_cmd(a: FlashArgs, cancel: &Cancel) -> Result<()> {
         }
         None => None,
     };
-    let wifi = a.wifi_ssid.map(|ssid| Wifi {
-        ssid,
-        password: std::env::var("FIBER_SETUP_WIFI_PASSWORD").unwrap_or_default(),
-        hidden: a.wifi_hidden,
-    });
+    let wifi = match a.wifi_ssid {
+        Some(ssid) => Some(Wifi {
+            ssid,
+            password: wifi_password(a.wifi_open, std::env::var("FIBER_SETUP_WIFI_PASSWORD"))?,
+            hidden: a.wifi_hidden,
+        }),
+        None => None,
+    };
     let settings = Settings {
         hostname: a.hostname,
         username: a.user,
@@ -261,7 +296,14 @@ fn flash_cmd(a: FlashArgs, cancel: &Cancel) -> Result<()> {
     let _awake = awake::stay_awake();
     let image = prepared(a.file.as_deref(), cancel)?;
     let report = if let Some(out) = a.to_file {
-        flash::run_to_file(&image, &settings, &out, &print_event, cancel)?
+        let report = flash::run_to_file(&image, &settings, &out, &print_event, cancel)?;
+        if let Some(passwords) = plain_passwords(&settings) {
+            eprintln!(
+                "warning: {} holds {passwords} in plain text; keep it to yourself and delete it when it is written",
+                out.display()
+            );
+        }
+        report
     } else {
         flash::run(&tools()?, &image, &settings, &boot_port(a.port)?, &print_event, cancel)?
     };
@@ -307,4 +349,65 @@ fn mask_passwords(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flash_args(args: &[&str]) -> Result<FlashArgs, String> {
+        let all = ["fiber-setup-cli", "flash"].iter().chain(args);
+        match Cli::try_parse_from(all).map_err(|e| e.to_string())?.cmd {
+            Cmd::Flash(a) => Ok(*a),
+            _ => Err("not a flash".into()),
+        }
+    }
+
+    /// A misspelled variable once gave a FIBER an open network instead of an error.
+    #[test]
+    fn a_missing_wifi_password_is_an_error_unless_the_network_is_open() {
+        let missing = || Err(VarError::NotPresent);
+        for var in [missing(), Ok(String::new())] {
+            let error = wifi_password(false, var).unwrap_err().to_string();
+            assert!(error.contains("FIBER_SETUP_WIFI_PASSWORD") && error.contains("--wifi-open"), "{error}");
+        }
+        assert_eq!(wifi_password(false, Ok("correct horse".into())).unwrap(), "correct horse");
+        assert_eq!(wifi_password(true, missing()).unwrap(), "");
+        assert_eq!(wifi_password(true, Ok(String::new())).unwrap(), "");
+        // One of the two is a mistake, and which one is not for the program to say.
+        assert!(wifi_password(true, Ok("correct horse".into())).is_err());
+        assert!(wifi_password(false, Err(VarError::NotUnicode("x".into()))).is_err());
+    }
+
+    #[test]
+    fn an_open_wifi_has_a_name() {
+        assert!(flash_args(&["--wifi-ssid", "Cafe", "--wifi-open"]).unwrap().wifi_open);
+        assert!(!flash_args(&["--wifi-ssid", "Office"]).unwrap().wifi_open);
+        let error = flash_args(&["--wifi-open"]).err().unwrap();
+        assert!(error.contains("--wifi-ssid"), "{error}");
+    }
+
+    #[test]
+    fn tells_which_passwords_a_file_gives_away() {
+        let wifi = |password: &str| Some(Wifi { ssid: "Office".into(), password: password.into(), hidden: false });
+        let told = |components: &[&str], wifi: Option<Wifi>| {
+            plain_passwords(&Settings {
+                hostname: "fiber".into(),
+                username: "fiber".into(),
+                password: "correct horse".into(),
+                ssh_key: None,
+                wifi,
+                country: "CZ".into(),
+                timezone: None,
+                components: components.iter().map(|c| c.to_string()).collect(),
+                mqtt_lan: false,
+                mqtt_tls: false,
+                minipcie: MiniPcie::None,
+            })
+        };
+        assert_eq!(told(&["agent"], wifi("battery staple")), Some("the login password and the Wi-Fi password"));
+        assert_eq!(told(&["agent"], wifi("")), Some("the login password"));
+        assert_eq!(told(&[], wifi("battery staple")), Some("the Wi-Fi password"));
+        assert_eq!(told(&[], None), None);
+    }
 }

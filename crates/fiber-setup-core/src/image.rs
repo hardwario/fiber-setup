@@ -29,7 +29,8 @@ pub struct Prepared {
     pub size: u64,
     /// sha256 of the file it came from (compressed or not).
     pub source_sha256: String,
-    /// Whether that checksum is one of the images FIBER Setup knows.
+    /// Whether that checksum is the known image's, packed or unpacked. Its root partition is then
+    /// made to fill the FIBER's memory before the first start (`flash::personalise`).
     pub official: bool,
     pub name: String,
     /// Keeps the unpacked image in the cache for as long as this exists: another copy of FIBER
@@ -364,7 +365,8 @@ pub fn prepare_local(cache: &Path, path: &Path, events: Sink<'_>, cancel: &Cance
 fn prepare_picked(cache: &Path, path: &Path, known: &OsImage, events: Sink<'_>, cancel: &Cancel) -> Result<Prepared> {
     fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
     let sha = hash_file(path, events, cancel)?;
-    let official = sha == known.sha256;
+    // A browser or the system may have unpacked the download already: it is the same image.
+    let official = sha == known.sha256 || sha == known.unpacked_sha256;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if is_xz(path)? {
         let job = Job::start(cache, known, Some(path), events, cancel)?;
@@ -838,6 +840,7 @@ mod tests {
             sha256: Box::leak(sha256(file).into_boxed_str()),
             size: file.len() as u64,
             unpacked_size: crate::testimg::SIZE as u64,
+            unpacked_sha256: Box::leak(sha256(&crate::testimg::disk()).into_boxed_str()),
             file_name: "fiber-platform-9.0.0-image-arm64.img.xz",
         }
     }
@@ -1044,6 +1047,23 @@ mod tests {
         assert_eq!(p.name, "my.img");
         assert_eq!(seen.phases(), [Phase::Check]);
         assert!(files(&cache).is_empty());
+    }
+
+    /// The system unpacked the download by itself and the user picked that: it is the known image,
+    /// with all that is done for it. Another one is not, by a single byte.
+    #[test]
+    fn the_known_image_is_known_unpacked_too() {
+        let t = tempfile::tempdir().unwrap();
+        let mut disk = crate::testimg::disk();
+        let known = image_at("", &crate::testimg::xz(&disk));
+        let file = t.path().join("fiber-platform-9.0.0-image-arm64.img");
+        for official in [true, false] {
+            fs::write(&file, &disk).unwrap();
+            let p = prepare_picked(t.path(), &file, &known, &|_| {}, &Cancel::new()).unwrap();
+            assert_eq!(p.official, official);
+            assert_eq!(p.raw, file);
+            *disk.last_mut().unwrap() ^= 1;
+        }
     }
 
     #[test]

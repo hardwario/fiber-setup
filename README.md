@@ -155,7 +155,8 @@ Nine steps in three parts. The step list on the left shows where you are, and *B
 ### Good to know
 
 - **Your settings stay with you.** They go onto the FIBER and nowhere else, and the app forgets the
-  passwords when it is closed.
+  passwords when it is closed. On the FIBER the Wi-Fi password stays readable on the boot partition: it
+  needs it to join the network.
 - **The login password has at least 8 characters, and is pre-filled with `hardwario`.** Choose your own for a
   FIBER that others can reach: it opens SSH and the components reachable from the network. The last step
   shows the user name and, on a click, the password.
@@ -252,14 +253,17 @@ fiber-setup-cli components                    # the FIBER platform's release and
 fiber-setup-cli flash ... --components agent,node-red,chirpstack --mqtt-lan
 fiber-setup-cli flash ... --mqtt-tls          # MQTT over TLS on port 8883, with the login
 fiber-setup-cli flash ... --components none   # nothing turned on
+fiber-setup-cli flash ... --wifi-ssid MyWifi --wifi-open   # a Wi-Fi without a password
 fiber-setup-cli flash ... --to-file out.img   # the same into a file, no FIBER needed
 fiber-setup-cli inspect out.img               # the first-start files on an image or an eMMC
 fiber-setup-cli find fiber                    # look for fiber.local, and how far its first start is
 ```
 
 `fiber-setup-cli <command> --help` lists every option. The passwords come from the environment, so they do
-not end up in the shell's history. Built from source, the command line needs the files that `npm run usbboot`
-fetches to start a FIBER over USB: point `FIBER_SETUP_USBBOOT` at their folder (`src-tauri/resources/usbboot`).
+not end up in the shell's history; one that is missing is an error. A file made with `--to-file` holds them in
+plain text, as a FIBER does before its first start: keep it to yourself. Built from source, the command line
+needs the files that `npm run usbboot` fetches to start a FIBER over USB: point `FIBER_SETUP_USBBOOT` at their
+folder (`src-tauri/resources/usbboot`).
 
 ## How it works
 
@@ -268,8 +272,9 @@ fetches to start a FIBER over USB: point `FIBER_SETUP_USBBOOT` at their folder (
    SHA-256 the release publishes. It is downloaded once into the cache folder (`~/.cache/fiber-setup`, on
    Windows `%LOCALAPPDATA%\fiber-setup`) and unpacked there, which takes 4.3 GB of free space for a while
    and 3.6 GB from then on. Each time it is used again, it is first compared with the checksum it had when
-   it was unpacked. The folder keeps this image and the last `.img.xz` you picked yourself; the images of
-   earlier versions are removed once the new one is ready.
+   it was unpacked. Picked as a file it is known by its checksum too, packed or already unpacked. The folder
+   keeps this image and the last `.img.xz` you picked yourself; the images of earlier versions are removed
+   once the new one is ready.
 2. **The settings** go into the image's FAT boot partition before it is written: cloud-init's `user-data`,
    `network-config` and `meta-data`, and the kernel command line, the same files Raspberry Pi Imager
    writes. With components of the FIBER platform ticked, two more files go there: the choice
@@ -287,9 +292,10 @@ fetches to start a FIBER over USB: point `FIBER_SETUP_USBBOOT` at their folder (
    ([`rpiboot.rs`](crates/fiber-setup-core/src/rpiboot.rs): no separate program, no libusb), and the eMMC
    appears as a disk.
 4. **Write and check.** The image is written, its partition table last, then read back from the eMMC and
-   compared byte for byte. Meanwhile the computer does not fall asleep by itself, and the app asks before it
-   closes. On the FIBER platform's image the root partition already fills the eMMC in
-   that table ([`mbr.rs`](crates/fiber-setup-core/src/mbr.rs)), so the first start only grows the file
+   compared byte for byte. If that finds a difference or is stopped, the partition table is cleared again, so
+   a FIBER that is not written right does not start. Meanwhile the computer does not fall asleep by itself,
+   and the app asks before it closes. On the FIBER platform's image the root partition already fills the eMMC
+   in that table ([`mbr.rs`](crates/fiber-setup-core/src/mbr.rs)), so the first start only grows the file
    system. Left to Raspberry Pi OS, the first start grows the partition and gives the disk a new ID, and a
    FIBER reset in those seconds looks for a disk that is not there and does not start again.
 5. **First start.** The FIBER joins the network and turns on the components (on another image it

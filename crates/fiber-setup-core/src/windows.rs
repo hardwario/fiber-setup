@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail};
 use nusb::MaybeFuture;
 use serde::Deserialize;
 use std::fs::{File, OpenOptions};
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -108,20 +109,22 @@ ConvertTo-Json -InputObject @($out) -Compress
 /// names its vendor and serial number), and with it the volumes Windows mounted from it. The
 /// disk is looked up by that path and checked again right here, where its number is read, so
 /// the number given to diskpart is that disk's.
+///
+/// The commands go into diskpart itself and not into a script for it: this runs as administrator,
+/// and a file in the user's temporary folder could be changed by any program of theirs before
+/// diskpart reads it, to clear another disk. Told this way, diskpart ends well whatever came of a
+/// command, so [`clean_disk`] looks at the disk afterwards; what diskpart said is given back.
 const CLEAN: &str = r#"
 $ErrorActionPreference = 'Stop'
 $d = Get-Disk | Where-Object { $_.Path -eq $env:FIBER_SETUP_DISK }
 if (-not $d) { throw 'the disk is gone' }
 if (@($d).Count -ne 1) { throw 'more than one disk has that path' }
 if ([string]$d.BusType -ne $env:FIBER_SETUP_BUS -or $d.IsBoot -or $d.IsSystem) { throw 'not a disk to clean' }
-$script = Join-Path $env:TEMP ('fiber-setup-' + [guid]::NewGuid().ToString() + '.txt')
-Set-Content -LiteralPath $script -Encoding ASCII -Value @(('select disk ' + $d.Number), 'clean')
-try {
-  $said = & (Join-Path $env:SystemRoot 'System32\diskpart.exe') /s $script | Out-String
-  if ($LASTEXITCODE -ne 0) { throw ('diskpart: ' + $said.Trim()) }
-} finally {
-  Remove-Item -LiteralPath $script -ErrorAction SilentlyContinue
-}
+$OutputEncoding = [System.Text.Encoding]::ASCII
+$commands = @(('select disk ' + $d.Number), 'clean', 'exit')
+$said = $commands | & (Join-Path $env:SystemRoot 'System32\diskpart.exe') | Out-String
+if ($LASTEXITCODE -ne 0) { throw ('diskpart: ' + $said.Trim()) }
+$said.Trim()
 "#;
 
 /// A disk as the probe reports it.
@@ -287,7 +290,14 @@ pub fn clean(dev: &BlockDevice) -> Result<()> {
 
 /// `bus` is the kind of disk it must still be, as the probe named it: USB for a FIBER.
 pub(crate) fn clean_disk(device_path: &str, bus: &str) -> Result<()> {
-    powershell(CLEAN, &[("FIBER_SETUP_DISK", device_path), ("FIBER_SETUP_BUS", bus)]).map(drop)
+    let said = powershell(CLEAN, &[("FIBER_SETUP_DISK", device_path), ("FIBER_SETUP_BUS", bus)])?;
+    // Whole sectors of any size a disk may have.
+    let mut start = [0u8; 4096];
+    File::open(device_path).and_then(|mut disk| disk.read_exact(&mut start)).context("reading its partition table")?;
+    if crate::mbr::has_entries(&start) {
+        bail!("they are still there; diskpart: {}", said.trim());
+    }
+    Ok(())
 }
 
 /// Opens the FIBER's eMMC for writing and reading back. A disk is no file to Windows: what is

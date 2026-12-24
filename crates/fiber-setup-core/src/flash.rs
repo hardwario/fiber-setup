@@ -131,9 +131,12 @@ enum Emmc {
     Ready(BlockDevice),
 }
 
-/// The eMMC that the board on `port` exposes, if it is there yet.
+/// The eMMC that the board on `port` exposes, if it is there yet. For the loops that wait for it.
 fn find_emmc(port: &str, image_size: u64) -> Result<Emmc> {
-    let disks = disk::list().context("listing disks")?;
+    emmc_among(disk::list_recent().context("listing disks")?, port, image_size)
+}
+
+fn emmc_among(disks: Vec<BlockDevice>, port: &str, image_size: u64) -> Result<Emmc> {
     let mut on_port = disks.into_iter().filter(|d| d.usb_port.as_deref() == Some(port) && d.looks_like_cm4_emmc());
     let Some(d) = on_port.next() else { return Ok(Emmc::NotYet) };
     if on_port.next().is_some() {
@@ -160,8 +163,15 @@ pub fn start_gadget(
 ) -> Result<BlockDevice> {
     events(Event::Phase { phase: Phase::Boot });
     let log = |line: String| events(Event::Log { line });
+    // After Cancel, or a start that took too long, the board may still be on its way to show its
+    // memory. Whatever it is that shows, too small for now or not, the loop below deals with it.
+    let boot = || {
+        let on = port.to_string();
+        let running = move || matches!(find_emmc(&on, min_size), Ok(Emmc::TooSmall(_) | Emmc::Ready(_)));
+        rpiboot::run(tools, port, RPIBOOT_TIMEOUT, running, &log, cancel)
+    };
     if !matches!(find_emmc(port, min_size)?, Emmc::Ready(_)) {
-        rpiboot::run(tools, port, RPIBOOT_TIMEOUT, &log, cancel)?;
+        boot()?;
     } else {
         log("The FIBER's eMMC is already connected; it need not be started over USB".into());
     }
@@ -187,7 +197,7 @@ pub fn start_gadget(
             in_boot_mode = 0;
             log(format!("The FIBER on USB port {port} is in boot mode again (RESET?); starting it again"));
             events(Event::Phase { phase: Phase::Boot });
-            rpiboot::run(tools, port, RPIBOOT_TIMEOUT, &log, cancel)?;
+            boot()?;
             events(Event::Phase { phase: Phase::WaitDisk });
             deadline = Instant::now() + DISK_TIMEOUT;
         }
@@ -263,7 +273,8 @@ impl Bench for Usb<'_> {
     }
 
     fn still(&self, port: &str, emmc: &BlockDevice) -> Result<()> {
-        match find_emmc(port, self.image_size)? {
+        // As it is now, not as the waiting saw it a moment ago.
+        match emmc_among(disk::list().context("listing disks")?, port, self.image_size)? {
             Emmc::Ready(d) if d.path == emmc.path => Ok(()),
             _ => bail!("the FIBER's eMMC went away before writing; check the cable"),
         }

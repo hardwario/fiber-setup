@@ -13,7 +13,7 @@ rust-version.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-fatfs = "0.3"
+fatfs.workspace = true
 # The free space on a disk.
 fs4 = "1"
 getrandom = "0.4"
