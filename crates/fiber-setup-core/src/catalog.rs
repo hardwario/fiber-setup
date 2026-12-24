@@ -16,6 +16,8 @@ pub struct OsImage {
     /// Size of the unpacked image in bytes (`xz --robot --list`), to tell before the download
     /// whether both fit on the disk.
     pub unpacked_size: u64,
+    /// sha256 of the unpacked image, by which it is known also when it is picked unpacked.
+    pub unpacked_sha256: &'static str,
     pub file_name: &'static str,
 }
 
@@ -23,7 +25,8 @@ pub struct OsImage {
 /// Raspberry Pi OS Lite (64-bit) of 2026-12-05 with the release and every component already in
 /// it, none turned on. FIBER Setup always writes it, whatever is ticked (the platform's D28), so a
 /// first start needs no internet; with nothing ticked the FIBER starts with nothing turned on.
-/// The sha256 and size are those of the published release (its `SHA256SUMS`).
+/// The sha256 and size are those of the published release (its `SHA256SUMS`); those of the
+/// unpacked image are checked by `scripts/check-image.mjs`.
 pub const FIBER_IMAGE: OsImage = OsImage {
     id: "fiber-platform-1.2.1-image-arm64",
     name: "FIBER platform 1.2.1",
@@ -32,6 +35,7 @@ pub const FIBER_IMAGE: OsImage = OsImage {
     sha256: "8ac27b66f50bde3f1153dcc3a5cd6ca0ac4d2fc6bb868cf03afe13fec5854c20",
     size: 660_375_076,
     unpacked_size: 3_598_712_832,
+    unpacked_sha256: "82e5eb3ca7980e923701c85f68e9181f39c6a079e925984e4546e9b798d7ced0",
     file_name: "fiber-platform-1.2.1-image-arm64.img.xz",
 };
 
@@ -77,8 +81,11 @@ mod tests {
         );
         assert_eq!(FIBER_IMAGE.id, format!("fiber-platform-{v}-image-arm64"));
         assert_eq!(FIBER_IMAGE.name, format!("FIBER platform {v}"));
-        assert_eq!(FIBER_IMAGE.sha256.len(), 64);
-        assert!(FIBER_IMAGE.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        for sha256 in [FIBER_IMAGE.sha256, FIBER_IMAGE.unpacked_sha256] {
+            assert_eq!(sha256.len(), 64);
+            assert!(sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        }
+        assert_ne!(FIBER_IMAGE.sha256, FIBER_IMAGE.unpacked_sha256);
         const { assert!(FIBER_IMAGE.size > 0 && FIBER_IMAGE.unpacked_size > FIBER_IMAGE.size) };
         assert!(FIBER_IMAGE.unpacked_size.is_multiple_of(crate::mbr::SECTOR));
     }

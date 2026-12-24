@@ -16,6 +16,10 @@ use std::os::unix::fs::FileTypeExt;
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", windows, test))]
+use std::sync::{Mutex, PoisonError};
+#[cfg(any(target_os = "macos", windows, test))]
+use std::time::{Duration, Instant};
 
 const CHUNK: usize = 4 << 20;
 const ALIGN: usize = 4096;
@@ -49,8 +53,8 @@ impl BlockDevice {
     }
 }
 
-/// The disks on this computer. On macOS only those behind a USB device: the others are never a
-/// FIBER.
+/// The disks on this computer, as they are now. On macOS only those behind a USB device: the
+/// others are never a FIBER.
 pub fn list() -> std::io::Result<Vec<BlockDevice>> {
     #[cfg(target_os = "macos")]
     return crate::macos::disks().map_err(|e| std::io::Error::other(format!("{e:#}")));
@@ -58,6 +62,49 @@ pub fn list() -> std::io::Result<Vec<BlockDevice>> {
     return crate::windows::disks().map_err(|e| std::io::Error::other(format!("{e:#}")));
     #[cfg(all(unix, not(target_os = "macos")))]
     list_in(Path::new("/sys/block"))
+}
+
+/// [`list`] for a loop that waits for a disk. Every FIBER of a batch asks twice a second while its
+/// memory comes up, and an answer takes macOS a fifth of a second and Windows a program of its own:
+/// one that is young serves them all. What is decided right before a write asks [`list`].
+pub fn list_recent() -> std::io::Result<Vec<BlockDevice>> {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        const YOUNG: Duration = Duration::from_millis(if cfg!(windows) { 1000 } else { 300 });
+        static LAST: Recent<Vec<BlockDevice>> = Recent::new(YOUNG);
+        LAST.get(list)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    list()
+}
+
+/// The last answer to a question that is asked often and by many at once.
+#[cfg(any(target_os = "macos", windows, test))]
+struct Recent<T> {
+    last: Mutex<Option<(Instant, T)>>,
+    /// For how long an answer is given again.
+    young: Duration,
+}
+
+#[cfg(any(target_os = "macos", windows, test))]
+impl<T: Clone> Recent<T> {
+    const fn new(young: Duration) -> Self {
+        Self { last: Mutex::new(None), young }
+    }
+
+    /// The last answer while it is young, else a new one. Whoever asks meanwhile waits for that one
+    /// instead of asking too. A failure is given to the one who asked and is not kept.
+    fn get<E>(&self, ask: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, answer)) = last.as_ref()
+            && at.elapsed() < self.young
+        {
+            return Ok(answer.clone());
+        }
+        let answer = ask()?;
+        *last = Some((Instant::now(), answer.clone()));
+        Ok(answer)
+    }
 }
 
 /// The disks in a sysfs block directory (Linux).
@@ -333,10 +380,31 @@ fn write_to(
     cancel.check()?;
     src.read_at(input, 0, &mut buf[..first])?;
     out.seek(SeekFrom::Start(0))?;
-    out.write_all(&buf[..first]).with_context(|| format!("writing the partition table of {path}"))?;
-    flush(out, true).with_context(|| format!("flushing {path}"))?;
+    let table = out.write_all(&buf[..first]).with_context(|| format!("writing the partition table of {path}"));
+    let table = table.and_then(|()| flush(out, true).with_context(|| format!("flushing {path}")));
+    // Whatever of it is on the disk must not start a FIBER that is reported as failed.
+    table.map_err(|why| unbootable(src, out, &path, events, why))?;
     throttle.report(events, src.size);
     Ok(())
+}
+
+/// Clears the partition table again of a target that is written, but was not found to be right: the
+/// check found a difference, or did not come to its end. Put aside with the good ones, the FIBER
+/// would start, and its damage would show later, as a fault nobody can explain. Gives back `why`,
+/// and says so if the table could not be cleared.
+fn unbootable(src: &Source<'_>, out: &mut File, path: &str, events: Sink<'_>, why: anyhow::Error) -> anyhow::Error {
+    let nothing = vec![0u8; src.size.min(CHUNK as u64) as usize];
+    let cleared = out.seek(SeekFrom::Start(0)).and_then(|_| out.write_all(&nothing)).and_then(|()| flush(out, false));
+    match cleared {
+        Ok(()) => {
+            let line =
+                format!("The partition table of {path} is cleared again: it does not start until it is written anew");
+            events(Event::Log { line });
+            why
+        }
+        // Said as a failure even if it was Cancel: "stopped" would hide that this one may start.
+        Err(e) => anyhow::anyhow!("{why:#}. This FIBER may start all the same ({e}): do not use it, write it again"),
+    }
 }
 
 /// A buffer whose start is aligned for O_DIRECT, found inside a slightly larger Vec.
@@ -393,19 +461,11 @@ fn open_verify(target: &Target) -> Result<File> {
     }
 }
 
-/// Writes and reads back in one go. The same as [`write`] and then [`verify`], except that a disk
-/// on macOS and Windows is opened once for both: each open asks for the password on macOS, and
-/// on Windows the new partitions stay unseen (and so unmounted) until the disk is closed.
+/// Writes and reads back in one go. The same as [`write`] and then [`verify`], except that a target
+/// that does not pass the check is left without a partition table ([`unbootable`]).
 pub fn write_and_verify(src: &Source<'_>, target: &Target, events: Sink<'_>, cancel: &Cancel) -> Result<()> {
-    #[cfg(any(target_os = "macos", windows))]
-    if let Target::Device(p) = target {
-        let mut disk = write_open(src, target, events, cancel)?;
-        events(Event::Phase { phase: Phase::Verify });
-        disk.seek(SeekFrom::Start(0))?;
-        return verify_from(src, &mut disk, p, events, cancel);
-    }
-    write(src, target, events, cancel)?;
-    verify(src, target, events, cancel)
+    let out = write_open(src, target, events, cancel)?;
+    read_back(src, target, out, events, cancel)
 }
 
 /// Opens several eMMCs for writing (and, on macOS and Windows, for reading back): one result
@@ -430,13 +490,29 @@ pub fn write_and_verify_open(
     events(Event::Phase { phase: Phase::Write });
     let mut input = File::open(src.raw).with_context(|| format!("opening {}", src.raw.display()))?;
     write_to(src, &mut input, &mut out, target.path(), events, cancel)?;
-    #[cfg(any(target_os = "macos", windows))]
-    if let Target::Device(p) = target {
-        events(Event::Phase { phase: Phase::Verify });
-        out.seek(SeekFrom::Start(0))?;
-        return verify_from(src, &mut out, p, events, cancel);
-    }
-    drop(out);
+    read_back(src, target, out, events, cancel)
+}
+
+/// [`verify`] of what was just written through `out`, which stays open until the check is through:
+/// a target that does not pass loses its partition table through it, and until then nobody mounts
+/// the new partitions.
+fn read_back(src: &Source<'_>, target: &Target, mut out: File, events: Sink<'_>, cancel: &Cancel) -> Result<()> {
+    let checked = verify_written(src, target, &mut out, events, cancel);
+    checked.map_err(|why| unbootable(src, &mut out, &target.path().display().to_string(), events, why))
+}
+
+/// A disk on macOS and Windows is read back through the handle it was written with: each open asks
+/// for the password on macOS.
+#[cfg(any(target_os = "macos", windows))]
+fn verify_written(src: &Source<'_>, target: &Target, out: &mut File, events: Sink<'_>, cancel: &Cancel) -> Result<()> {
+    let Target::Device(p) = target else { return verify(src, target, events, cancel) };
+    events(Event::Phase { phase: Phase::Verify });
+    out.seek(SeekFrom::Start(0)).with_context(|| format!("reading back {}", p.display()))?;
+    verify_from(src, out, p, events, cancel)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn verify_written(src: &Source<'_>, target: &Target, _out: &mut File, events: Sink<'_>, cancel: &Cancel) -> Result<()> {
     verify(src, target, events, cancel)
 }
 
@@ -548,19 +624,17 @@ mod tests {
         disk.seek(SeekFrom::Start(8192)).unwrap();
         disk.write_all(&[0x55u8; 512]).unwrap();
         disk.seek(SeekFrom::Start(0)).unwrap();
-        let err = verify_from(&src, &mut disk, &raw, &noop, &Cancel::new()).unwrap_err();
+        let target = Target::Device(raw);
+        let err = read_back(&src, &target, disk, &noop, &Cancel::new()).unwrap_err();
         assert!(err.to_string().contains("at byte 8192"), "{err}");
 
-        // What went to the device is in the file behind it.
-        drop(disk);
+        // What went to the device is in the file behind it, but for the start with the partition
+        // table, which is cleared again.
         drop(attached);
         let written = std::fs::read(&backing).unwrap();
-        let p = CHUNK - 5000;
-        assert_eq!(&written[..8192], &data[..8192]);
-        assert!(written[8192..8192 + 512].iter().all(|&b| b == 0x55));
-        assert_eq!(&written[8192 + 512..p], &data[8192 + 512..p]);
-        assert!(written[p..p + 10_000].iter().all(|&b| b == 0xAA));
-        assert_eq!(&written[p + 10_000..size as usize], &data[p + 10_000..]);
+        assert!(written[..CHUNK].iter().all(|&b| b == 0));
+        assert!(written[CHUNK..CHUNK + 5000].iter().all(|&b| b == 0xAA));
+        assert_eq!(&written[CHUNK + 5000..size as usize], &data[CHUNK + 5000..]);
     }
 
     /// The same on Windows, where a virtual disk (VHD) stands in for the eMMC. It first gets a
@@ -595,6 +669,7 @@ mod tests {
         let Some(out) =
             diskpart(&[format!("create vdisk file=\"{vhd}\" maximum=64 type=fixed"), "attach vdisk".into()])
         else {
+            assert!(std::env::var_os("CI").is_none(), "CI has administrator rights, so it must run there");
             eprintln!("not run: needs administrator rights");
             return;
         };
@@ -641,11 +716,14 @@ mod tests {
         disk.seek(SeekFrom::Start(8192)).unwrap();
         disk.write_all(&[0x55u8; 512]).unwrap();
         disk.seek(SeekFrom::Start(0)).unwrap();
-        let err = verify_from(&src, &mut disk, path, &noop, &Cancel::new()).unwrap_err();
+        let err = read_back(&src, &Target::Device(path.into()), disk, &noop, &Cancel::new()).unwrap_err();
         assert!(err.to_string().contains("at byte 8192"), "{err}");
+        // And leaves it without a partition table.
+        let mut start = vec![0xFFu8; CHUNK];
+        File::open(path).unwrap().read_exact(&mut start).unwrap();
+        assert!(start.iter().all(|&b| b == 0));
 
         // And the virtual disk goes away again (the guard above is for a test that failed).
-        drop(disk);
         let out = diskpart(&[format!("select vdisk file=\"{}\"", attached.0), "detach vdisk".into()]).unwrap();
         assert!(out.status.success(), "diskpart: {}", String::from_utf8_lossy(&out.stdout));
     }
@@ -731,6 +809,101 @@ mod tests {
             write_and_verify(&src, &target, &noop, &Cancel::new()).unwrap();
             assert!(std::fs::read(target.path()).unwrap() == patched(&data, size - 400, &patch), "{size} bytes");
         }
+    }
+
+    /// Writes and reads back into a file, with `meddle` called once the image is on it and before it
+    /// is checked. Gives the error, the log and what is in the file afterwards.
+    fn write_and_meddle(
+        size: usize,
+        cancel: &Cancel,
+        meddle: &(dyn Fn(&Path) + Sync),
+    ) -> (anyhow::Error, Vec<String>, Vec<u8>) {
+        let t = tempfile::tempdir().unwrap();
+        let raw = t.path().join("img.raw");
+        std::fs::write(&raw, vec![0xC3u8; size]).unwrap();
+        let src = Source { raw: &raw, size: size as u64, patches: &[] };
+        let target = Target::File(t.path().join("out.img"));
+        let log = Mutex::new(Vec::new());
+        let events = |e: Event| match e {
+            Event::Phase { phase: Phase::Verify } => meddle(target.path()),
+            Event::Log { line } => log.lock().unwrap().push(line),
+            _ => {}
+        };
+        let why = write_and_verify(&src, &target, &events, cancel).unwrap_err();
+        (why, log.into_inner().unwrap(), std::fs::read(target.path()).unwrap())
+    }
+
+    /// A FIBER whose check failed looks like any other on the table: it must not start.
+    #[test]
+    fn what_fails_the_check_is_left_without_a_partition_table() {
+        // Longer than the part that is cleared, and shorter.
+        for size in [CHUNK * 2, 8192] {
+            let (why, log, left) = write_and_meddle(size, &Cancel::new(), &|path| {
+                let mut file = OpenOptions::new().write(true).open(path).unwrap();
+                file.seek(SeekFrom::Start(size as u64 - 100)).unwrap();
+                file.write_all(&[0x3C]).unwrap();
+            });
+            assert!(why.to_string().contains(&format!("at byte {}", size - 100)), "{why:#}");
+            assert!(log.iter().any(|l| l.contains("is cleared again")), "{log:?}");
+            assert_eq!(left.len(), size);
+            assert!(left[..size.min(CHUNK)].iter().all(|&b| b == 0));
+        }
+    }
+
+    #[test]
+    fn a_check_that_is_stopped_leaves_no_partition_table_either() {
+        let cancel = Cancel::new();
+        let (why, _, left) = write_and_meddle(CHUNK + 512, &cancel, &|_| cancel.cancel());
+        assert!(crate::event::was_cancelled(&why), "{why:#}");
+        assert!(left[..CHUNK].iter().all(|&b| b == 0));
+        // The rest is as it was written.
+        assert!(left[CHUNK..].iter().all(|&b| b == 0xC3));
+    }
+
+    /// The cable came off: the table cannot be cleared, and the user has to know.
+    #[test]
+    fn says_so_when_the_partition_table_cannot_be_cleared() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("out.img");
+        std::fs::write(&path, [1u8; 512]).unwrap();
+        let src = Source { raw: &path, size: 512, patches: &[] };
+        for why in [anyhow::anyhow!("verify failed"), crate::event::Cancelled.into()] {
+            // Open for reading only: every write into it fails.
+            let mut out = File::open(&path).unwrap();
+            let log = Mutex::new(Vec::new());
+            let said = format!("{why:#}");
+            let told = unbootable(&src, &mut out, "/dev/sdb", &|e| log.lock().unwrap().push(e), why);
+            assert!(
+                format!("{told:#}").starts_with(&format!("{said}. This FIBER may start all the same (")),
+                "{told:#}"
+            );
+            assert!(!crate::event::was_cancelled(&told));
+            assert!(log.into_inner().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_young_answer_serves_all_who_ask() {
+        let recent = Recent::new(Duration::from_secs(60));
+        let asked = Mutex::new(0);
+        let ask = || {
+            *asked.lock().unwrap() += 1;
+            // Long enough for the others to come while it is worked out.
+            std::thread::sleep(Duration::from_millis(50));
+            Ok::<_, ()>(7)
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| assert_eq!(recent.get(ask), Ok(7)));
+            }
+        });
+        assert_eq!(*asked.lock().unwrap(), 1);
+
+        // An old one is asked for again, and a failure is not kept.
+        let recent = Recent::new(Duration::ZERO);
+        assert_eq!(recent.get(|| Ok::<_, &str>(1)), Ok(1));
+        assert_eq!(recent.get(|| Err("no answer")), Err("no answer"));
+        assert_eq!(recent.get(|| Ok::<_, &str>(2)), Ok(2));
     }
 
     #[test]

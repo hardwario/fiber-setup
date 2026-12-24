@@ -27,14 +27,14 @@ FIBER Setup writes one release of the FIBER platform, named in `crates/fiber-set
 move to a new one:
 
 1. In `catalog.rs`, set the version, the address, the sizes and the checksums of `FIBER_IMAGE` and
-   `FIBER_PLATFORM`. The checksums are in the release's `SHA256SUMS`; `xz --robot --list <file>` gives both
-   sizes.
+   `FIBER_PLATFORM`. The checksums are in the release's `SHA256SUMS`, but for that of the unpacked image
+   (`xz -dc <file> | shasum -a 256`); `xz --robot --list <file>` gives both sizes.
 2. Copy the release's `provision/components.yaml` to `image/components.yaml`, and set the version, the
    checksums and the sizes of the simulated FIBER in `src/lib/api.ts` (the tests compare the components).
 3. Unpack the image and run `node scripts/check-image.mjs <image.img>`. It compares the unpacked size and
-   fails if the image has an account that could still be chosen as the login name. Such a login takes the
-   account's folder away from its service, so add the name to `SYSTEM_USERS` in `firstboot.rs` and in
-   `src/lib/wizard.svelte.ts`. The script needs `debugfs` (e2fsprogs).
+   checksum, and fails if the image has an account that could still be chosen as the login name. Such a login
+   takes the account's folder away from its service, so add the name to `SYSTEM_USERS` in `firstboot.rs` and
+   in `src/lib/wizard.svelte.ts`. The script needs `debugfs` (e2fsprogs).
 
 ## Files
 

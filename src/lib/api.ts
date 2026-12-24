@@ -201,7 +201,8 @@ function simulatedApi(openLink?: (url: string) => Promise<void>, copyText?: (tex
     url: "https://github.com/hardwario/fiber-platform/releases/",
     sha256: "8ac27b66f50bde3f1153dcc3a5cd6ca0ac4d2fc6bb868cf03afe13fec5854c20",
     size: 660_375_076,
-    unpacked_size: 3598712832,
+    unpacked_size: 3_598_712_832,
+    unpacked_sha256: "82e5eb3ca7980e923701c85f68e9181f39c6a079e925984e4546e9b798d7ced0",
     file_name: "fiber-platform-1.2.1-image-arm64.img.xz",
   };
   const prepared: Prepared = {

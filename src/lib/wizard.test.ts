@@ -1,15 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import firstboot from "../../crates/fiber-setup-core/src/firstboot.rs?raw";
 import type { Api } from "./api";
-import type { Done, FlashDevice, FlashReport, UsbBoard } from "./types";
+import type { Done, FlashDevice, FlashReport, Found, Prepared, Release, Settings, UsbBoard } from "./types";
 
 /** The app's backend for these tests: what is on USB is set by hand, a write waits until the test
  * says how each FIBER of it ended. */
 const bench = vi.hoisted(() => ({
   boards: [] as UsbBoard[],
   writes: [] as FlashDevice[][],
+  /** The settings of each write. */
+  sent: [] as Settings[],
+  /** Why the backend does not even start a write. */
+  refuses: null as string | null,
   ended: (_port: string, _d: Done<FlashReport>): void => {},
   finished: (): void => {},
+  /** The images asked for (null: the official one), and what ends getting one ready. */
+  images: [] as (string | null)[],
+  imageEnded: (_d: Done<Prepared>): void => {},
+  /** The FIBERs on the network, by name. */
+  network: {} as Record<string, Found>,
+  release: null as Release | null,
 }));
 
 vi.mock("./api", () => {
@@ -18,7 +28,7 @@ vi.mock("./api", () => {
     appInfo: async () => ({
       version: "0.0.0",
       os: "linux",
-      image: { id: "", name: "", version: "", url: "", sha256: "", size: 0, unpacked_size: 0, file_name: "" },
+      image: { id: "", name: "", version: "", url: "", sha256: "", size: 0, unpacked_size: 0, unpacked_sha256: "", file_name: "" },
       platform: null,
       tools_found: true,
       defaults: {
@@ -34,14 +44,23 @@ vi.mock("./api", () => {
     imageStatus: async () => ({ status: { image: {} as never, ready: false }, prepared: null }),
     accessStatus: async () => ({ rules_installed: true, pkexec: true }),
     usbBoards: async () => bench.boards,
-    flashStart: async (_settings, devices) => void bench.writes.push(devices),
-    onImage: async () => () => {},
+    flashStart: async (settings, devices) => {
+      if (bench.refuses) throw bench.refuses;
+      bench.sent.push(settings);
+      bench.writes.push(devices);
+    },
+    imagePrepare: async (file) => void bench.images.push(file),
+    onImage: async (_event, ended) => {
+      bench.imageEnded = ended;
+      return () => {};
+    },
+    findDevice: async (name) => bench.network[name] ?? null,
     onFlash: async (_event, ended, finished) => {
       bench.ended = ended;
       bench.finished = finished;
       return () => {};
     },
-    updateAvailable: async () => null,
+    updateAvailable: async () => bench.release,
     onUpdate: async () => () => {},
   };
   return { apiReady: Promise.resolve(api) };
@@ -112,6 +131,11 @@ function write(w: Wizard, ends: Record<string, { serial: string | null } | "fail
 beforeEach(() => {
   bench.boards = [];
   bench.writes = [];
+  bench.sent = [];
+  bench.refuses = null;
+  bench.images = [];
+  bench.network = {};
+  bench.release = null;
 });
 
 describe("the names of FIBERs without the FIBER platform", () => {
@@ -347,4 +371,277 @@ describe("the login name", () => {
       expect(w.errors.username, name).toBeUndefined();
     }
   });
+});
+
+describe("the steps", () => {
+  const image = { ok: true, result: { official: true } as Prepared, error: null, cancelled: false };
+
+  it("go on only when a step is done, and say what is missing", async () => {
+    const w = await start("fiber", []);
+    w.next();
+    expect(w.step).toBe("image");
+    // The image is fetched by itself, once.
+    expect(bench.images).toEqual([null]);
+    w.next();
+    expect(w.step).toBe("image");
+    bench.imageEnded(image);
+    w.next();
+    expect(w.step).toBe("settings");
+
+    w.form.password2 = "other";
+    w.form.network = "wifi";
+    w.next();
+    expect(w.step).toBe("settings");
+    expect(w.touched).toEqual({ password2: true, ssid: true });
+    w.form.password2 = w.form.password;
+    w.form.network = "none";
+    w.next();
+    w.next();
+    expect(w.step).toBe("connect");
+
+    // No FIBER yet, then one.
+    w.next();
+    expect(w.step).toBe("connect");
+    await connect(w, [inBoot("1-1", A)]);
+    w.next();
+    expect(w.step).toBe("write");
+    w.next();
+    expect(w.step).toBe("write");
+    write(w, { "1-1": { serial: A } });
+    w.next();
+    expect(w.step).toBe("restart");
+  });
+
+  it("lead back to any that was open, never ahead", async () => {
+    const w = await start("fiber", []);
+    w.go("write");
+    expect(w.step).toBe("welcome");
+    w.next();
+    bench.imageEnded(image);
+    w.next();
+    w.go("welcome");
+    expect(w.step).toBe("welcome");
+    w.go("settings");
+    expect(w.step).toBe("settings");
+    w.go("jumper");
+    expect(w.step).toBe("settings");
+    // An image that is ready is not fetched again.
+    w.go("welcome");
+    w.next();
+    expect(bench.images).toEqual([null]);
+  });
+
+  it("do not go on with an image that was stopped or failed", async () => {
+    const w = await start("fiber", []);
+    w.next();
+    bench.imageEnded({ ok: false, result: null, error: "cancelled", cancelled: true });
+    expect([w.image.busy, w.image.cancelled, w.image.error, w.canNext]).toEqual([false, true, null, false]);
+    w.prepareImage("/tmp/my.img");
+    // One at a time.
+    w.prepareImage("/tmp/another.img");
+    expect(bench.images).toEqual([null, "/tmp/my.img"]);
+    bench.imageEnded({ ok: false, result: null, error: "no such file", cancelled: false });
+    expect([w.image.busy, w.image.cancelled, w.image.error, w.canNext]).toEqual([false, false, "no such file", false]);
+  });
+});
+
+describe("a write", () => {
+  /** On the Write step, with these FIBERs on USB. */
+  async function atWrite(boards: UsbBoard[]): Promise<Wizard> {
+    const w = await start("fiber", boards);
+    w.step = "write";
+    w.reached = 5;
+    return w;
+  }
+
+  it("that was stopped leaves the FIBER to be written, under the same name", async () => {
+    const w = await atWrite([inBoot("1-1", A), inBoot("1-2", B)]);
+    w.startFlash();
+    expect(w.writing).toBe(true);
+    // Neither back nor a second write while one is going on.
+    w.back();
+    w.startFlash();
+    expect(w.step).toBe("write");
+    expect(bench.writes.length).toBe(1);
+    bench.ended("1-1", { ok: true, result: { serial: A, hostname: "fiber" } as FlashReport, error: null, cancelled: false });
+    bench.ended("1-2", { ok: false, result: null, error: "cancelled", cancelled: true });
+    bench.finished();
+    expect(w.writing).toBe(false);
+    expect([w.jobs["1-2"].cancelled, w.jobs["1-2"].error]).toEqual([true, null]);
+    expect(w.toWrite).toEqual(["1-2"]);
+    expect(write(w, { "1-2": { serial: B } })).toEqual(["fiber-2"]);
+  });
+
+  it("that failed is forgotten on the way from the step, one that is done is not", async () => {
+    const w = await atWrite([inBoot("1-1", A), inBoot("1-2", B)]);
+    write(w, { "1-1": { serial: A }, "1-2": "failed" });
+    expect(w.jobs["1-2"].error).toBe("the cable");
+    w.back();
+    expect(w.step).toBe("connect");
+    expect(Object.keys(w.jobs)).toEqual(["1-1"]);
+    expect(w.names).toEqual(["fiber"]);
+  });
+
+  it("does not start with settings that are not valid", async () => {
+    const w = await atWrite([inBoot("1-1", A)]);
+    w.form.password = "short";
+    w.startFlash();
+    expect(bench.writes).toEqual([]);
+    expect(w.writing).toBe(false);
+    expect(w.jobs["1-1"].error).toBeTruthy();
+  });
+
+  it("that the backend refuses is over, and says why", async () => {
+    const w = await atWrite([inBoot("1-1", A), inBoot("1-2", B)]);
+    bench.refuses = "the image is not ready yet";
+    w.startFlash();
+    await vi.waitFor(() => expect(w.writing).toBe(false));
+    expect(Object.values(w.jobs).map((j) => j.error)).toEqual([bench.refuses, bench.refuses]);
+  });
+
+  it("takes the FIBERs that are ticked, one alone in any case, and eight at most", async () => {
+    const w = await atWrite([inBoot("1-1", A), inBoot("1-2", B)]);
+    w.choose("1-1", false);
+    expect(w.toWrite).toEqual(["1-2"]);
+    expect([w.chosen("1-1"), w.overLimit("1-1")]).toEqual([false, false]);
+    await connect(w, [inBoot("1-1", A)]);
+    expect(w.toWrite).toEqual(["1-1"]);
+
+    const nine = Array.from({ length: 9 }, (_, i) => inBoot(`2-${i + 1}`, `1000000000000${i}00`));
+    await connect(w, nine);
+    expect(w.toWrite.length).toBe(8);
+    expect([w.overLimit("2-8"), w.overLimit("2-9")]).toEqual([false, true]);
+    w.choose("2-1", false);
+    expect(w.toWrite).toContain("2-9");
+    w.choose("2-1", true);
+    expect(w.toWrite).not.toContain("2-9");
+  });
+
+  it("tells that the settings were changed since, for the FIBERs that keep theirs", async () => {
+    const w = await atWrite([inBoot("1-1", A)]);
+    expect(w.changed).toBe(false);
+    write(w, { "1-1": { serial: A } });
+    expect(w.changed).toBe(false);
+    w.form.timezone = "Europe/Prague";
+    expect(w.changed).toBe(true);
+    w.form.timezone = "";
+    expect(w.changed).toBe(false);
+  });
+});
+
+describe("the settings", () => {
+  it("are checked as the core checks them", async () => {
+    const w = await start("fiber", []);
+    const f = w.form;
+    f.network = "wifi";
+    const wrong = (change: Partial<typeof f>) => {
+      const before = { ...f };
+      Object.assign(f, { ssid: "Office", wifiPassword: "correct horse" }, change);
+      if (change.password !== undefined) f.password2 = change.password;
+      const errors = Object.keys(w.errors);
+      Object.assign(f, before);
+      return errors;
+    };
+    expect(wrong({})).toEqual([]);
+    // Characters for the login, bytes for the Wi-Fi: "ž" is one and two.
+    expect(wrong({ password: "žžžžžžžž" })).toEqual([]);
+    expect(wrong({ password: "1234567" })).toEqual(["password"]);
+    expect(wrong({ ssid: "" })).toEqual(["ssid"]);
+    expect(wrong({ ssid: "ž".repeat(16) })).toEqual([]);
+    expect(wrong({ ssid: "ž".repeat(17) })).toEqual(["ssid"]);
+    // None is an open network; 64 characters are a key, not a password.
+    expect(wrong({ wifiPassword: "" })).toEqual([]);
+    expect(wrong({ wifiPassword: "1234567" })).toEqual(["wifiPassword"]);
+    expect(wrong({ wifiPassword: "x".repeat(63) })).toEqual([]);
+    expect(wrong({ wifiPassword: "x".repeat(64) })).toEqual(["wifiPassword"]);
+    expect(wrong({ wifiPassword: "aF".repeat(32) })).toEqual([]);
+    expect(wrong({ timezone: "Europe/Prague" })).toEqual([]);
+    expect(wrong({ timezone: "Europe Prague" })).toEqual(["timezone"]);
+    expect(wrong({ hostname: "-fiber" })).toEqual(["hostname"]);
+    // With the FIBER platform the serial number names it, and the field is not there.
+    expect(wrong({ hostname: "-fiber", components: ["agent"] })).toEqual([]);
+    expect(wrong({ country: "XX" })).toEqual(["country"]);
+  });
+
+  it("go to the FIBER without what is not chosen", async () => {
+    const w = await start("fiber", [inBoot("1-1", A)]);
+    // Typed in, and then another choice was made.
+    Object.assign(w.form, { ssid: "Office", wifiPassword: "correct horse", mqttLan: true, mqttTls: true, minipcie: "lte" });
+    write(w, { "1-1": { serial: A } });
+    expect(bench.sent[0]).toMatchObject({ wifi: null, mqtt_lan: false, mqtt_tls: false, minipcie: "none", timezone: null });
+    w.another();
+    Object.assign(w.form, { network: "wifi", hidden: true, components: ["mosquitto"], hostname: "-", timezone: " Europe/Prague " });
+    await connect(w, [inBoot("1-1", B)]);
+    write(w, { "1-1": { serial: B } });
+    expect(bench.sent[1]).toMatchObject({
+      hostname: "fiber",
+      wifi: { ssid: "Office", password: "correct horse", hidden: true },
+      mqtt_lan: true,
+      mqtt_tls: true,
+      minipcie: "lte",
+      timezone: "Europe/Prague",
+    });
+  });
+
+  it("stay for another FIBER, and nothing else of the last one does", async () => {
+    const w = await start("fiber", [inBoot("1-1", A), inBoot("1-2", B)]);
+    w.form.password = w.form.password2 = "correct horse";
+    w.choose("1-2", false);
+    write(w, { "1-1": { serial: A } });
+    bench.network = { fiber: { ip: "192.168.1.57", ssh: true, setup: null, platform: null } };
+    await w.search();
+    expect(Object.keys(w.found)).toEqual(["fiber"]);
+    w.another();
+    expect([w.step, w.form.password]).toEqual(["jumper", "correct horse"]);
+    expect([w.jobs, w.found, w.stages, w.skipped, w.done]).toEqual([{}, {}, {}, [], []]);
+    // The steps after the jumper are to be done again.
+    w.go("done");
+    expect(w.step).toBe("jumper");
+  });
+});
+
+describe("the first start", () => {
+  const at = (platform: Record<string, string> | null): Found => ({ ip: "192.168.1.57", ssh: true, setup: null, platform });
+
+  it("is over only when the FIBER says so twice in a row", async () => {
+    const w = await start("fiber", [inBoot("1-1", A)]);
+    w.form.components = ["mosquitto"];
+    write(w, { "1-1": { serial: A } });
+    const name = "fiber-a1b2c3d4";
+    const look = async (platform: Record<string, string> | null) => {
+      bench.network = { [name]: at(platform) };
+      await w.search();
+      return w.stages[name]?.kind;
+    };
+    const running = { state: "running", step: "1/2", component: "base", release: "1.2.1" };
+    expect(await look(null)).toBe("starting");
+    expect(await look(running)).toBe("install");
+    // One such answer can be a record that is just being changed.
+    expect(await look({ state: "done" })).toBe("install");
+    expect(await look(running)).toBe("install");
+    expect(await look({ state: "done" })).toBe("install");
+    expect(await look({ state: "done" })).toBe("ready");
+    // Off the network for a moment: what was known of it stays, its address does not.
+    bench.network = {};
+    await w.search();
+    expect([w.stages[name].kind, w.found]).toEqual(["ready", {}]);
+  });
+
+  it("has no stages without the FIBER platform", async () => {
+    const w = await start("fiber", [inBoot("1-1", A)]);
+    write(w, { "1-1": { serial: A } });
+    bench.network = { fiber: at(null) };
+    await w.search();
+    expect([Object.keys(w.found), w.stages]).toEqual([["fiber"], {}]);
+  });
+});
+
+it("tells about a newer version until its notice is closed, and again about the one after it", async () => {
+  bench.release = { version: "9.0.0", url: "" };
+  const w = await start("fiber", []);
+  expect(w.updateNotice?.version).toBe("9.0.0");
+  w.dismissUpdate();
+  expect(w.updateNotice).toBeNull();
+  w.update = { version: "9.0.1", url: "" };
+  expect(w.updateNotice?.version).toBe("9.0.1");
 });
