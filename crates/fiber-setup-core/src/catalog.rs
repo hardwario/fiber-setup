@@ -22,21 +22,21 @@ pub struct OsImage {
 }
 
 /// The FIBER platform's ready-made image of the release a new FIBER installs ([`FIBER_PLATFORM`]):
-/// Raspberry Pi OS Lite (64-bit) of 2026-12-05 with the release and every component already in
+/// Raspberry Pi OS Lite (64-bit) of 2026-12-24 with the release and every component already in
 /// it, none turned on. FIBER Setup always writes it, whatever is ticked (the platform's D28), so a
 /// first start needs no internet; with nothing ticked the FIBER starts with nothing turned on.
 /// The sha256 and size are those of the published release (its `SHA256SUMS`); those of the
 /// unpacked image are checked by `scripts/check-image.mjs`.
 pub const FIBER_IMAGE: OsImage = OsImage {
-    id: "fiber-platform-1.2.1-image-arm64",
-    name: "FIBER platform 1.2.1",
-    version: "on Raspberry Pi OS Lite of 2026-12-05",
-    url: "https://github.com/hardwario/fiber-platform/releases/download/v1.2.1/fiber-platform-1.2.1-image-arm64.img.xz",
-    sha256: "8ac27b66f50bde3f1153dcc3a5cd6ca0ac4d2fc6bb868cf03afe13fec5854c20",
-    size: 660_375_076,
-    unpacked_size: 3_598_712_832,
-    unpacked_sha256: "82e5eb3ca7980e923701c85f68e9181f39c6a079e925984e4546e9b798d7ced0",
-    file_name: "fiber-platform-1.2.1-image-arm64.img.xz",
+    id: "fiber-platform-1.3.1-image-arm64",
+    name: "FIBER platform 1.3.1",
+    version: "on Raspberry Pi OS Lite of 2026-12-24",
+    url: "https://github.com/hardwario/fiber-platform/releases/download/v1.3.1/fiber-platform-1.3.1-image-arm64.img.xz",
+    sha256: "269ea38e6009f48688515208b276e9ed4db24ec15c2526dd14af0fef7a6b9001",
+    size: 661_456_312,
+    unpacked_size: 3_611_295_744,
+    unpacked_sha256: "1766a1f328dc33ec46c48413826153b88c3d7912d9da8719cc24ac3b87bf08f1",
+    file_name: "fiber-platform-1.3.1-image-arm64.img.xz",
 };
 
 /// A release of the FIBER platform, named by its installer: a new FIBER installs this one, and
@@ -60,8 +60,8 @@ impl PlatformRelease {
 /// same release's `provision/components.yaml`, and moves with it. Its installer is the one inside
 /// [`FIBER_IMAGE`].
 pub const FIBER_PLATFORM: PlatformRelease = PlatformRelease {
-    version: "1.2.1",
-    installer_sha256: "9a8089f2c7b330b7f5ca26453eb9370cfefef82f11b110d96517737870322bd8",
+    version: "1.3.1",
+    installer_sha256: "e23a915fccf3831c6d4e91a2ce87a2dad00de1935d9f8eeffdd434ffde4991e1",
 };
 
 #[cfg(test)]

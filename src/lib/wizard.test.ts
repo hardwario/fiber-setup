@@ -613,7 +613,7 @@ describe("the first start", () => {
       await w.search();
       return w.stages[name]?.kind;
     };
-    const running = { state: "running", step: "1/2", component: "base", release: "1.2.1" };
+    const running = { state: "running", step: "1/2", component: "base", release: "1.3.1" };
     expect(await look(null)).toBe("starting");
     expect(await look(running)).toBe("install");
     // One such answer can be a record that is just being changed.

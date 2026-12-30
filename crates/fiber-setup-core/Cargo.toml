@@ -24,7 +24,7 @@ liblzma = { version = "0.4", features = ["static"] }
 nusb = "0.2"
 semver = "1"
 # The copy of the platform's `components.yaml`, read with the crate the platform reads it with.
-serde-saphyr = { version = "2.1", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 sha-crypt = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.11"
 # TLS on ring, as before ureq 3.6 made aws-lc-rs its default: no AWS-LC to build for each target
